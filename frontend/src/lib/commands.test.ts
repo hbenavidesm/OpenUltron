@@ -41,6 +41,11 @@ it.each([
   'set an alarm for 25', 'what is the time', 'how does a battery work', 'play a game with me', 'play chess', 'play', 'volume 400', 'set a timer for 0 seconds', '',
 ])('leaves "%s" to the AI', (text) => expect(said(text)).toBeNull());
 
+it('leaves what is for another device to the AI', () => {
+  expect(said('open spotify on my mac')).toBeNull();
+  expect(said('set volume to 30 on the computer')).toBeNull();
+});
+
 it('linked to the PC, the PC does them unless you say "on my phone"', () => {
   expect(said('open youtube', true)).toBeNull();
   expect(said('open youtube on my phone', true)).toEqual({ action: 'open', text: 'youtube' });

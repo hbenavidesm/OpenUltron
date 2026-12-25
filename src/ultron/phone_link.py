@@ -79,6 +79,17 @@ def unpair() -> None:
 
 
 def verify(token: str | None) -> bool:
+    """Is this the shared phone key, or the key of one of the paired devices?"""
+    if not token:
+        return False
+    from ultron import devices
+
+    if devices.identify(token) is not None:
+        return True
+    return is_shared_key(token)
+
+
+def is_shared_key(token: str | None) -> bool:
     if not token or not KEY.exists():
         return False
     return secrets.compare_digest(

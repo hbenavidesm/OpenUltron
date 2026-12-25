@@ -102,10 +102,12 @@ const RULES: Rule[] = [
 const FILLER = /^[^\p{L}\p{M}\p{N}+]*((hey|ok|okay)\s+)?(ultron[\s,.!]+)?((please|can you|could you)\s+)*|([\s,]+(please|ultron|sir))*[^\p{L}\p{M}\p{N}%]*$/giu;
 const ON_PHONE = /\s+(on|in) (my |the |this )?(phone|mobile)$/i;
 
+const ELSEWHERE = /\s+(on|in) (my |the )?(mac(book)?|pc|computer|laptop|desktop)$/i;
+
 /** The command *said* is, or null when it is for the AI. *linked*: the PC does these, unless you say "on my phone". */
 export function parseCommand(said: string, linked = false, now = new Date()): Command | null {
   const words = said.trim().replace(FILLER, '');
-  if (linked && !ON_PHONE.test(words)) return null;
+  if (ELSEWHERE.test(words) || (linked && !ON_PHONE.test(words))) return null;
   const text = words.replace(ON_PHONE, '').trim();
   for (const [pattern, act] of RULES) {
     const m = text.match(new RegExp(`^(?:${pattern})$`, 'iu'));

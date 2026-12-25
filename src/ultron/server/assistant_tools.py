@@ -20,11 +20,13 @@ from __future__ import annotations
 import base64
 import ctypes
 import io
+import itertools
 import logging
 import os
 import re
 import shutil
 import subprocess
+import sys
 import threading
 import time
 import webbrowser
@@ -208,8 +210,17 @@ _EVENTS: deque[dict[str, Any]] = deque(maxlen=50)
 _HUD_LISTENING = {"at": 0.0}
 
 
+# The same events for paired devices, each of which reads all of them once.
+_FOR_DEVICES: deque[tuple[int, dict[str, Any]]] = deque(maxlen=50)
+_SEQ = itertools.count(1)
+_READ: dict[str, int] = {}
+_DEVICE_EVENT_SECONDS = 600  # older ones are not read out to a device that was away
+
+
 def push_event(kind: str, text: str) -> None:
-    _EVENTS.append({"kind": kind, "text": text, "ts": time.time()})
+    event = {"kind": kind, "text": text, "ts": time.time()}
+    _EVENTS.append(event)
+    _FOR_DEVICES.append((next(_SEQ), event))
     remember_said(text)
 
 
@@ -247,6 +258,15 @@ def is_own_echo(heard: str) -> bool:
             if k >= 3:
                 cut[i : i + k] = [True] * k
     return sum(cut) >= 0.7 * len(h)
+
+
+def events_for(device_id: str) -> list[dict[str, Any]]:
+    """The recent events this device hasn't had yet."""
+    after, waiting = _READ.get(device_id, 0), list(_FOR_DEVICES)
+    if waiting:
+        _READ[device_id] = waiting[-1][0]
+    fresh = time.time() - _DEVICE_EVENT_SECONDS
+    return [e for n, e in waiting if n > after and e["ts"] > fresh]
 
 
 def pop_events() -> list[dict[str, Any]]:
@@ -593,7 +613,63 @@ def _show(p: Path) -> str:
         return p.name
 
 
+_MAC = sys.platform == "darwin"
+
+
+def _osascript(script: str) -> str:
+    """Run a fixed AppleScript (nothing from the model goes in but numbers). Raises
+    with macOS's own reason, e.g. a missing Automation permission."""
+    r = subprocess.run(
+        ["/usr/bin/osascript", "-e", script], capture_output=True, text=True, timeout=15
+    )
+    if r.returncode:
+        raise RuntimeError((r.stderr or "macOS refused").strip()[:200])
+    return r.stdout.strip()
+
+
+def _mac_media(action: str, level: int) -> str:
+    """media_control on macOS: the system volume, and playback in Spotify or Music.
+    There is no public media key API, so a video in the browser can't be paused."""
+    if action == "set_volume":
+        _osascript(f"set volume output volume {level}")
+        return f"Volume set to {level}%."
+    if action in ("volume_up", "volume_down"):
+        step = "+ 10" if action == "volume_up" else "- 10"
+        now = f"(output volume of (get volume settings)) {step}"
+        _osascript(f"set volume output volume ({now})")
+        return f"Volume {'up' if action == 'volume_up' else 'down'} 10%."
+    if action == "mute":
+        flip = "not (output muted of (get volume settings))"
+        _osascript(f"set volume output muted ({flip})")
+        return "Done: mute."
+    verb = {
+        "play_pause": "playpause",
+        "next": "next track",
+        "previous": "previous track",
+        "stop": "pause",
+    }.get(action)
+    if verb is None:
+        return f"Unknown media action {action}."
+    for player in ("Spotify", "Music"):
+        # "is running" doesn't start it, unlike telling it something.
+        if _osascript(f'application "{player}" is running') == "true":
+            _osascript(f'tell application "{player}" to {verb}')
+            return f"Done: {action.replace('_', ' ')} in {player}."
+    return "Neither Spotify nor Music is open, so there was nothing to control."
+
+
 def _clipboard() -> str:
+    if _MAC:
+        r = subprocess.run(
+            ["/usr/bin/pbpaste"],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=10,
+            env={**os.environ, "LC_CTYPE": "UTF-8"},
+        )
+        return (r.stdout or "").strip()
     r = subprocess.run(
         [
             "powershell",
@@ -756,6 +832,8 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
 
     if name == "media_control":
         action = str(args.get("action", "")).lower().replace(" ", "_").replace("-", "_")
+        if _MAC:
+            return _mac_media(action, max(0, min(int(args.get("level") or 0), 100)))
         if action == "set_volume":
             level = max(0, min(int(args.get("level") or 0), 100))
             _tap(_VK["volume_down"], 50)  # to 0, then up in 2% steps
@@ -851,6 +929,14 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
         text = _clipboard()[:4000]
         return _untrusted("the clipboard", text or "(the clipboard has no text)")
 
+    if name == "lock_pc" and _MAC:
+        # Sleeps the display; macOS asks for the password on waking if it is set to.
+        subprocess.run(["/usr/bin/pmset", "displaysleepnow"], check=True, timeout=10)
+        return (
+            "Screen off. It locks if macOS is set to ask for the password right away "
+            "(System Settings, Lock Screen)."
+        )
+
     if name == "lock_pc":
         ctypes.windll.user32.LockWorkStation()
         return "PC locked."
@@ -885,6 +971,10 @@ def execute(action: str, args: dict[str, Any]) -> str:
             return f"{dest.name} already exists in {args['to']}; I didn't overwrite it."
         shutil.move(str(src), str(dest))
         return f"Moved {src.name} to {args['to']}."
+    if action == "power" and _MAC:
+        verb = {"sleep": "sleep", "restart": "restart", "shut down": "shut down"}
+        _osascript(f'tell application "System Events" to {verb[args["action"]]}')
+        return f"Okay: {args['action']}."
     if action == "power":
         cmd = {
             "sleep": ["rundll32.exe", "powrprof.dll,SetSuspendState", "0,1,0"],

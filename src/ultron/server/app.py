@@ -519,6 +519,11 @@ def create_app(
         except Exception as exc:
             logger.debug("Auth middleware init skipped: %s", exc)
 
+    # Linked to the owner's server: the conversation goes there while it answers.
+    from ultron import server_link
+
+    server_link.install(app)
+
     # Requests from off this PC (the paired phone via Tailscale) need the
     # phone key. Inside CORS, so preflights are answered before this runs.
     from ultron import phone_link

@@ -4,14 +4,14 @@
 # The phone app and other computers of the owner reach it through Tailscale; the
 # server itself listens on 127.0.0.1 only. It runs as its own user, `ultron`, with
 # no sudo and no Docker access, and in server mode (ULTRON_SERVER_MODE=1): every
-# caller needs the pairing key, even from this machine, and the agent API that can
+# caller needs its device key, even from this machine, and the agent API that can
 # run shell commands is not served.
 #
 # Usage (as root):
 #   install-ultron-server.sh install   create the user, fetch the code, start the service (again: update)
-#   install-ultron-server.sh pair      make the phone pairing key and show it once
-#   install-ultron-server.sh unpair    delete that key: every device is locked out
-#   install-ultron-server.sh status    is it running, is a phone paired
+#   install-ultron-server.sh pair NAME KIND   pair a device (mac, android, linux, windows); shows its key once
+#   install-ultron-server.sh unpair NAME      that device's key stops working at once
+#   install-ultron-server.sh status    is it running, which devices are paired
 #   install-ultron-server.sh remove    stop and remove the service (keeps data and user)
 #
 # Settings (environment): ULTRON_REPO, ULTRON_REF, ULTRON_PORT (default 8000).
@@ -70,8 +70,8 @@ install() {
     as_ultron git clone --depth 1 --branch "$REF" "$REPO" "$SRC"
   fi
   # Without server mode any local user or container would have full access.
-  grep -q '^def server_mode' "$SRC/src/ultron/phone_link.py" ||
-    die "$REPO ($REF) has no server mode; set ULTRON_REPO and ULTRON_REF to a version that does"
+  { grep -q '^def server_mode' "$SRC/src/ultron/phone_link.py" && [[ -f "$SRC/src/ultron/devices.py" ]]; } ||
+    die "$REPO ($REF) has no server mode with device keys; set ULTRON_REPO and ULTRON_REF to a version that does"
   (cd "$SRC" && as_ultron "$HOME_DIR/.local/bin/uv" sync --locked --python 3.11 \
     --extra desktop --extra ultron-desktop)
 
@@ -133,16 +133,19 @@ UNIT_EOF
   echo "Ultron is running on 127.0.0.1:$PORT."
   echo "Next: 1) put an AI key in $KEYS and 'systemctl restart ultron'"
   echo "      2) tailscale serve --bg $PORT"
-  echo "      3) $0 pair"
+  echo "      3) $0 pair my-phone android   (and: pair my-mac mac)"
 }
 
-link() { (cd "$SRC" && as_ultron "$SRC/.venv/bin/python" -m ultron.phone_link "$1"); }
+link() { (cd "$SRC" && as_ultron "$SRC/.venv/bin/python" -m ultron.devices "$@"); }
 
 pair() {
   local key name=""
   [[ -x "$SRC/.venv/bin/python" ]] || die "Ultron is not installed: run '$0 install' first"
-  key=$(link pair)
-  echo "Pairing key (type it in the phone app, Settings > Your PC): $key"
+  [[ -n "${1:-}" && -n "${2:-}" ]] || die "usage: $0 pair NAME mac|android|linux|windows"
+  key=$(link add --kind "$2" -- "$1") || die "$key"
+  echo "Device key for $1, shown only now: $key"
+  echo "Phone: type it in the app, Settings > Your PC."
+  echo "Computer: python -m ultron.server_link set ADDRESS   (it asks for the key)"
   if command -v tailscale >/dev/null; then
     name=$(tailscale status --json 2>/dev/null | "$SRC/.venv/bin/python" -I -c \
       'import json,sys; print(json.load(sys.stdin)["Self"]["DNSName"].rstrip("."))' 2>/dev/null) || name=""
@@ -152,16 +155,20 @@ pair() {
   else
     echo "No Tailscale address: install Tailscale, 'tailscale up', then 'tailscale serve --bg $PORT'."
   fi
-  echo "Whoever has this key and access to your tailnet can use Ultron. To lock everyone out: $0 unpair"
+  echo "Whoever has this key and access to your tailnet can use Ultron. To lock this device out: $0 unpair '$1'"
 }
 
-unpair() { link unpair; }
+unpair() {
+  [[ -n "${1:-}" ]] || die "usage: $0 unpair NAME"
+  link remove -- "$1"
+}
 
 status() {
   systemctl is-active ultron.service || true
   curl -fsS -m 5 "http://127.0.0.1:$PORT/health" || echo "not answering on port $PORT"
   echo
-  link status
+  echo "Paired devices:"
+  link list
 }
 
 remove() {
@@ -172,6 +179,10 @@ remove() {
 }
 
 case "${1:-}" in
-  install | pair | unpair | status | remove) "$1" ;;
+  install | pair | unpair | status | remove)
+    cmd=$1
+    shift
+    "$cmd" "$@"
+    ;;
   *) sed -n '2,/^set /{/^#/s/^# \{0,1\}//p}' "$0"; exit 2 ;;
 esac

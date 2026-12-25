@@ -82,6 +82,12 @@ export function saveLink(l: PhoneLink): void {
 let synced = false;
 export const isSynced = (): boolean => !onPhone() || synced;
 
+// Paired with its own device key (an Ultron server), not with the PC's shared key: then
+// "open YouTube" said here is for this phone, as the server has no screen of its own.
+let ownDevice = false;
+/** Does the other side carry out commands like "open YouTube" said on this phone? */
+export const hubActs = (): boolean => isSynced() && !ownDevice;
+
 /** Prefix for Ultron API calls: '' on the PC, the PC's address on a synced phone. */
 export const hub = (): string => (onPhone() && synced ? loadLink().address : '');
 
@@ -103,6 +109,12 @@ export async function checkLink(): Promise<boolean> {
     }
   }
   const was = synced;
+  if (ok && !was) {
+    ownDevice = await fetch(`${safeAddress}/v1/ultron/device`, {
+      headers: { 'X-Ultron-Phone': key },
+      signal: AbortSignal.timeout(3000),
+    }).then((r) => r.ok, () => false);
+  }
   synced = ok;
   if (ok && !was && safeAddress) await Promise.all([flushQueue(), copyPcKeys(safeAddress, key, !!paid)]);
   return ok;
