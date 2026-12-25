@@ -23,6 +23,7 @@ from urllib.parse import urlparse
 
 import httpx
 
+from ultron import languages
 from ultron.core.paths import get_config_dir
 
 Ask = Callable[[str], str]
@@ -31,6 +32,8 @@ Say = Callable[[str], None]
 DEFAULT_LOCAL_MODEL = "qwen3.5:2b"  # small, runs on CPU, and can read images
 DEFAULT_OLLAMA = "http://localhost:11434"
 # Ollama's address, the model that answers locally, the model that reads the screen.
+# The language Ultron speaks, hears and shows: "es", or empty for English.
+LANGUAGE_KEY = "ULTRON_LANGUAGE"
 LOCAL_KEYS = ("OLLAMA_HOST", "OMNIROUTE_LOCAL_FALLBACK", "ULTRON_VISION_MODEL")
 SETUP_HINT = "Start Ultron.cmd --setup"
 
@@ -132,6 +135,9 @@ def render(values: dict[str, str]) -> str:
     lines += [f"{k}={v.pop(k, '')}" for k in PROVIDER_KEYS]
     lines += ["", "# Provider keys (only the one for your provider is needed)"]
     lines += [f"{k}={v.pop(k, '')}" for k in key_names()]
+    if LANGUAGE_KEY in v:  # only once chosen: English needs no setting
+        lines += ["", "# Language: es = español. Empty = English."]
+        lines += [f"{LANGUAGE_KEY}={v.pop(LANGUAGE_KEY)}"]
     lines += ["", "# Optional extras"]
     lines += [f"{k}={v.pop(k, '')}" for k, _, _ in EXTRAS]
     lines += [
@@ -324,7 +330,7 @@ def _yes(ask: Ask, question: str, default: bool) -> bool:
         a = ask(f"{question} {hint}: ").strip().lower()
         if not a:
             return default
-        if a in ("y", "yes"):
+        if a in ("y", "yes", "s", "si", "sí"):
             return True
         if a in ("n", "no"):
             return False
@@ -361,7 +367,7 @@ def _pick(ask: Ask, say: Say, current: str) -> Choice:
     )
     while True:
         a = ask(f"Choose 1-{len(CHOICES)} [{default}], or S to skip setup: ").strip()
-        if a.lower() in ("s", "skip"):
+        if a.lower() in ("s", "skip", "omitir"):
             raise Skip
         n = int(a) if a.isdigit() else (default if not a else 0)
         if 1 <= n <= len(CHOICES):
@@ -433,7 +439,7 @@ def _ai(ask: Ask, secret: Ask, say: Say, v: dict[str, str]) -> Choice:
     if default_model:
         model_q += f" (empty = {default_model})"
     # "ok" right after "[OK] The key works." is a reply, not a model (issue #302)
-    replies = ("ok", "okay", "y", "yes")
+    replies = ("ok", "okay", "y", "yes", "s", "si", "sí")
     current = v.get("ULTRON_BRAIN_MODEL", "")
     if current == default_model or current.lower() in replies:
         current = ""
@@ -600,6 +606,11 @@ def _ollama(ask: Ask, say: Say, v: dict[str, str], local_only: bool) -> None:
     )
 
 
+def _in_language(put: Callable[[str], str | None], code: str):  # noqa: ANN202
+    """ask or say, with its text in the language; the questions stay in English here."""
+    return lambda text: put(languages.say(text, code))
+
+
 def run(
     ask: Ask = input,
     secret: Ask = getpass.getpass,
@@ -608,6 +619,11 @@ def run(
 ) -> dict[str, str] | None:
     """Ask the setup questions. The settings to save, or None when skipped."""
     v = read_keys()
+    # The language of this computer decides, unless one was chosen already.
+    code = languages.code_of(v.get(LANGUAGE_KEY, "")) or languages.of_system()
+    if code == "es":
+        v[LANGUAGE_KEY] = code
+        ask, secret, say = (_in_language(f, code) for f in (ask, secret, say))
     say("")
     say("=" * 64)
     say("  Ultron setup" + ("" if not first_time else ": first start"))
@@ -648,7 +664,7 @@ def ensure(force: bool = False, interactive: bool = True, say: Say = print) -> P
     values = run(say=say, first_time=first) if interactive else None
     if values is not None:
         write_keys(values, path)
-        say(f"[OK] Saved {path}")
+        say(languages.say(f"[OK] Saved {path}", values.get(LANGUAGE_KEY) or None))
     elif first:
         write_keys({}, path)
         say(f"Made {path} with empty values: fill it in, or run {SETUP_HINT}")

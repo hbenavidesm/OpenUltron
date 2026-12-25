@@ -19,6 +19,7 @@ import time
 from typing import Any
 
 from ultron.core.paths import get_config_dir
+from ultron.languages import spanish
 
 HIDDEN = "[hidden]"
 
@@ -51,6 +52,9 @@ _OTP = re.compile(
     r"(?i)\b(otp|one[- ]time|verification|security|login|sign[- ]?in|auth\w*|confirmation)\b"
     r"([^.\n\d]{0,40}?)\b(\d{4,8})\b"
 )
+_LABELLED_ES = re.compile(spanish.LABELLED_SECRET, re.I)
+_PASSWORD_IS_ES = re.compile(spanish.PASSWORD_IS, re.I)
+_OTP_ES = re.compile(spanish.ONE_TIME_CODE, re.I)
 _CARD = re.compile(r"\b(?:\d[ -]?){12,18}\d\b")
 
 
@@ -293,6 +297,8 @@ def redact(text: str) -> str:
     )
     text = _LABELLED.sub(lambda m: f"{m.group(1)}{m.group(2)}{HIDDEN}", text)
     text = _OTP.sub(lambda m: f"{m.group(1)}{m.group(2)}{HIDDEN}", text)
+    for pat in (_PASSWORD_IS_ES, _LABELLED_ES, _OTP_ES):
+        text = pat.sub(lambda m: f"{m.group(1)}{m.group(2)}{HIDDEN}", text)
     # Authorization headers and URL query params run last: the labelled pattern
     # would otherwise eat "access_token=[hidden]" and everything after it.
     text = _AUTH_HEADER.sub(lambda m: f"{m.group(1)}{HIDDEN}", text)

@@ -29,7 +29,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from ultron import phone_link
+from ultron import languages, phone_link
 from ultron.core.paths import get_config_dir
 
 logger = logging.getLogger(__name__)
@@ -44,7 +44,9 @@ _RELAYED = frozenset({*_REPLIES, _VOICE, _VOICE_CHECK, "/v1/ultron/history"})
 # About this computer's own window or voice setup: never the server's business.
 _ABOUT_WINDOW = re.compile(
     r"\b(pilot|vision|camera|video|sentinel) mode\b|\bmy voice\b|\bhumanoid\b"
-    r"|\bhologram\b|\b(restart|reboot|reload) (yourself|ultron)\b",
+    r"|\bhologram\b|\b(restart|reboot|reload) (yourself|ultron)\b"
+    r"|\bmodo (de )?(pilot[oe]|visi[oó]n|c[aá]mara|orbe)\b|\bmi voz\b|\bhumanoide\b"
+    r"|\bholograma\b|\brein[ií]ciate\b|\breinicia a? ?ultron\b",
     re.I,
 )
 _LOST = (
@@ -410,7 +412,7 @@ def relay_middleware(app, agent: Agent):  # noqa: ANN001, ANN201
             if not started:
                 if path == _REPLIES[0]:
                     return await JSONResponse(
-                        {"text": _LOST.strip(), "draft_pending": False}
+                        {"text": languages.say(_LOST.strip()), "draft_pending": False}
                     )(scope, receive, send)
                 await send(
                     {
@@ -419,7 +421,7 @@ def relay_middleware(app, agent: Agent):  # noqa: ANN001, ANN201
                         "headers": [(b"content-type", b"text/plain; charset=utf-8")],
                     }
                 )
-            tail = _LOST.encode() if path == _REPLIES[1] else b""
+            tail = languages.say(_LOST).encode() if path == _REPLIES[1] else b""
             return await send({"type": "http.response.body", "body": tail})
         return await send({"type": "http.response.body", "body": b""})
 

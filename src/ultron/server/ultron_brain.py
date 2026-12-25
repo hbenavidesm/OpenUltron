@@ -34,6 +34,7 @@ from pydantic import BaseModel, Field
 from ultron import languages
 from ultron.engine.openai_compat_engines import normalize_openai_base_url
 from ultron.first_run import has_model, ollama_host, ollama_models
+from ultron.languages import spanish
 from ultron.server.cloud_router import _int_env
 from ultron.server.ultron_safety import log_action, recent_actions, redact
 
@@ -119,14 +120,19 @@ LOCAL_MODEL = os.environ.get("OMNIROUTE_LOCAL_FALLBACK", "qwen3.5:2b")
 _YES = re.compile(
     rf"^\s*({languages.phrases('yes')})\b[\s.!,]*"
     # Up to two polite words, so "yes, please, Ultron" is long enough for Voice ID.
-    r"((please|sir|ultron)[\s.!,]*){0,2}$",
+    rf"((please|sir|ultron|{languages.phrases('polite')})[\s.!,]*){{0,2}}$",
     re.I,
 )
 _NO = re.compile(rf"^\s*({languages.phrases('no')})\b", re.I)
 _YES_AND = re.compile(rf"^\s*({languages.phrases('yes_and')})\b[\s,.!]*(.*)$", re.I)
-_YES_FILLER = set("the it that this please now app ultron sir and".split())
+_YES_FILLER = set(
+    "the it that this please now app ultron sir and "
+    "el la los las lo un una eso esto por favor ahora senor y en a de del al".split()
+)
 _UNSURE = set(
-    "no not don dont cancel stop wait but instead keep nahi mat nao nein nicht non".split()
+    "no not don dont cancel stop wait but instead keep nahi mat nao nein nicht non "
+    "cancela cancelar cancelalo detente espera pero mejor nunca tampoco todavia aun ni "
+    "sin si".split()
 )
 
 
@@ -134,11 +140,16 @@ def _restates(said: str, question: str) -> bool:
     """A yes that only repeats the pending action ("yes, close the calculator"):
     every other word is in the question Ultron asked, and none takes it back."""
     m = _YES_AND.match(said)
-    # Only a-z is compared below, so "yes नहीं" or "ok, não" would lose its no.
-    if not m or not m[3].isascii():
+    # Only a-z is compared below, so "yes नहीं" would lose its no. Accents are taken
+    # off first: "ok, não" is a "nao" and "sí, ábrelo" an "abrelo".
+    rest = languages.fold(m[3]).lower() if m else ""
+    if not m or not rest.isascii():
         return False
-    words = set(re.findall(r"[a-z]+", m[3].lower())) - _YES_FILLER
-    asked = re.findall(r"[a-z]+", question.lower())
+    words = set(re.findall(r"[a-z]+", rest)) - _YES_FILLER
+    # What the user was asked: the sentence as spoken, and as the code wrote it.
+    asked = re.findall(
+        r"[a-z]+", languages.fold(f"{question} {languages.say(question)}").lower()
+    )
     return not words & _UNSURE and all(
         any(a.startswith(w) for a in asked) for w in words
     )
@@ -471,7 +482,7 @@ def _geocode(place_query: str) -> dict[str, Any] | None:
             "format": "jsonv2",
             "limit": 5,
             "addressdetails": 1,
-            "accept-language": "en",
+            "accept-language": languages.current(),
         },
         headers={"User-Agent": _WEATHER_UA},
         timeout=15,
@@ -1298,7 +1309,8 @@ def _run_tool_raw(conv: str, name: str, args: dict[str, Any], said: str = "") ->
                 # Only if the user actually asked for themself ("email my
                 # friend" must not quietly become a mail to the user).
                 if not re.search(
-                    r"\b(me|myself|my (own )?(email|inbox|mail|address)|mujhe|khud)\b",
+                    r"\b(me|myself|my (own )?(email|inbox|mail|address)|mujhe|khud"
+                    r"|a m[ií]|m[aá]ndame\w*|env[ií]ame\w*|mi (propio )?(correo|e-?mail|mail))\b",
                     said,
                     re.I,
                 ):
@@ -1405,7 +1417,15 @@ def _who(addr: str) -> str:
 
 def _announce(d: dict[str, Any]) -> str:
     if d.get("kind") in ("pc", "device"):
-        return d["say"]
+        return languages.say(d["say"])
+    if (
+        languages.current() == "es"
+    ):  # built here: the mail's own text must stay as it is
+        to = "ti" if _who(d["to"]) == "you" else d["to"]
+        return (
+            f"Este es el borrador para {to}. Asunto: {d['subject']}. Mensaje: {d['body']} "
+            "Di “envíalo” para enviarlo, o “cancela” para descartarlo."
+        )
     return (
         f"Here's the draft to {_who(d['to'])}. Subject: {d['subject']}. Message: {d['body']} "
         "Say send to send it, or cancel to discard it."
@@ -1502,12 +1522,16 @@ _PC_TASK = re.compile(
 _ANNOUNCED = re.compile(
     r"\b(let me|i'?ll|i will|i'?m going to|i am going to|i'?m on it)\b|"
     r"\b(opening|clicking|going|navigating|searching|typing|pressing|scrolling|launching|"
-    r"starting|playing|loading|switching)\b[^.!?]{0,40}\bnow\b",
+    r"starting|playing|loading|switching)\b[^.!?]{0,40}\bnow\b|"
+    r"\b(voy a|d[eé]jame|enseguida lo|(lo|la) hago ahora|(estoy )?(abriendo|cerrando|"
+    r"buscando|escribiendo|presionando|iniciando|reproduciendo))\b",
     re.I,
 )
 _CLAIMED_DONE = re.compile(
     r"\s*(done|all done|it'?s (now )?(open|done)|(i'?ve |i have )?(un)?(mut|click|tapp|open|"
-    r"press|play|paus|start|launch|clos|scroll|typ|search|select|turn)\w*ed)\b",
+    r"press|play|paus|start|launch|clos|scroll|typ|search|select|turn)\w*ed"
+    r"|listo|hecho|ya est[aá]|ya lo (hice|abr[ií]|cerr[eé])|(lo |la )?(abr[ií]|cerr[eé]|"
+    r"paus[eé]|envi[eé]|borr[eé]|mov[ií]|cambi[eé]))\b",
     re.I,
 )
 
@@ -1730,14 +1754,22 @@ _INSTANT: list[tuple[re.Pattern[str], Any]] = [
             r"(what('?s| is) the )?time( is it)?( now)?|what time is it( now)?|time kya hai",
             re.I,
         ),
-        lambda m: f"It's {datetime.now():%I:%M %p}.".replace(" 0", " "),
+        lambda m: (
+            spanish.clock(datetime.now())
+            if languages.current() == "es"
+            else f"It's {datetime.now():%I:%M %p}.".replace(" 0", " ")
+        ),
     ),
     (
         re.compile(
             r"what('?s| is) (the )?(date|day)( today)?|what day is (it|today)|today'?s date",
             re.I,
         ),
-        lambda m: f"Today is {datetime.now():%A, %d %B %Y}.",
+        lambda m: (
+            spanish.today(datetime.now())
+            if languages.current() == "es"
+            else f"Today is {datetime.now():%A, %d %B %Y}."
+        ),
     ),
     (
         re.compile(rf"(set )?(the )?volume (to |at )?{_N}", re.I),
@@ -1863,7 +1895,7 @@ _INSTANT: list[tuple[re.Pattern[str], Any]] = [
 
 
 def _instant(conv: str, said: str) -> str | None:
-    text = _FILLER.sub("", said.strip())
+    text = spanish.order(said) or _FILLER.sub("", said.strip())
     for pat, act in _INSTANT:
         m = pat.fullmatch(text)
         if not m:
@@ -1894,6 +1926,7 @@ def _instant(conv: str, said: str) -> str | None:
 # Speech recognizers (browser and Whisper) mishear these; fix them before the model sees them.
 # ponytail: a small regex list, grow it from what desktop.log / the HUD actually hears.
 _HEARD_FIXES = [
+    (re.compile(r"\bultr[óò]n\b", re.I), "Ultron"),  # Spanish speech to text
     (
         re.compile(
             r"\b(bug|buck|bag|bugs)\s+(boundary|boundaries|boundry|bunty)\b", re.I
@@ -1909,7 +1942,7 @@ _HEARD_FIXES = [
     # and no tool can act on either (#237).
     (
         re.compile(
-            r"\b([a-z_][\w-]*)\s+(?:dot|period|point)\s+"
+            r"\b([a-z_][\w-]*)\s+(?:dot|period|point|punto)\s+"
             r"(ts|tsx|js|jsx|py|json|md|txt|html|css|ya?ml|toml|cfg|ini|sh|rs|go|java|cs)"
             r"\b",
             re.I,
@@ -1929,33 +1962,49 @@ def _fix_heard(text: str) -> str:
 # stale prices) instead of calling its tools, so fetch the data first and hand it
 # over. ponytail: keyword heuristic; the model can still call tools for anything missed.
 _WEATHER_Q = re.compile(
-    r"\b(?:weather|temperature|forecast|raining|humidity)\b.*?\b(?:in|at|for|of)\s+([^?!.]+)",
+    r"\b(?:weather|temperature|forecast|raining|humidity)\b.*?\b(?:in|at|for|of)\s+([^?!.]+)"
+    r"|\b(?:clima|temperatura|pron[oó]stico|llover[aá]?|llueve|lluvia|humedad|qu[eé] tiempo hace)"
+    r"\b.*?\ben\s+([^?!.]+)",
     re.I,
 )
 _LIVE_Q = re.compile(
     r"\b(latest|current(?:ly)?|today'?s?|tonight|tomorrow|yesterday|this (?:week|month|year)"
     r"|right now|news|headlines?|price|cost|rate|stocks?|shares?|score|won|winner|results?"
     r"|election|weather|temperature|forecast|who is|who's|who was|who won|when is|when did"
-    r"|when was|where is|how much|how many)\b",
+    r"|when was|where is|how much|how many"
+    r"|[uú]ltim[oa]s?|actual(mente)?|hoy|ayer|esta semana|este (mes|a[nñ]o)|ahora mismo"
+    r"|noticias|titulares|precio|cu[aá]nto (cuesta|vale|est[aá])|d[oó]lar|acciones"
+    r"|resultados?|gan[oó]|elecci[oó]n(es)?|clima|temperatura|pron[oó]stico"
+    r"|qui[eé]n (es|fue|gan[oó])|cu[aá]ndo (es|fue)|d[oó]nde (est[aá]|queda)|cu[aá]nt[oa]s)\b",
     re.I,
 )
 _ASK = re.compile(
     r"^\W*((hey|ok|okay)\s+)?((ultron|ultron)\W+)?((can|could|would|will) you\s+|please\s+)*"
-    r"((tell|show|give) me|let me know|find( out)?|check|look up|search( for| the web for)?)?\s*",
+    r"((tell|show|give) me|let me know|find( out)?|check|look up|search( for| the web for)?"
+    r"|(por favor\W+)?(me (puedes|podr[ií]as) decir|dime|mu[eé]strame|cu[eé]ntame|averigua"
+    r"|busca( en (internet|la web))?)\b)?\s*",
     re.I,
 )
 # Questions about the user, this PC or Ultron's own tools are not web questions.
 _PERSONAL = re.compile(
     r"\b(my|me|mine|i|i'?m|you|your|yourself|remind\w*|remember|e-?mails?|mail|inbox|"
     r"calendar|meetings?|screen|pc|computer|laptop|battery|cpu|disk|apps?|open|close|"
-    r"bug bounty|time is it|the time|date today)\b",
+    r"bug bounty|time is it|the time|date today"
+    # The user's own things in Spanish. A client or a server is never looked up on the
+    # web by itself: the sentence would go to a search engine.
+    r"|mis?|m[ií][oa]s?|yo|t[uú]|tus?|te|contigo|recu[eé]rd\w*|correos?|bandeja|calendario"
+    r"|agenda|reuni[oó]n\w*|pantalla|computador\w*|equipo|mac|bater[ií]a|disco|aplicaci\w+"
+    r"|abre|cierra|qu[eé] hora|clientes?|servidor\w*|dev|odoo)\b",
     re.I,
 )
 
 
 # "in Edge", "on that page": the user's own browser window, read before the model
 # answers, so a small model never reaches for a Google search or its own browser.
-_ULTRON_BROWSER = re.compile(r"\b(your|ultron'?s?) (own )?browser\b", re.I)
+_ULTRON_BROWSER = re.compile(
+    r"\b(your|ultron'?s?) (own )?browser\b|\b(tu( propio)? navegador|navegador de ultron)\b",
+    re.I,
+)
 # A follow-up about that page ("click discussions") once the talk is about it.
 _PAGE_ACT = re.compile(
     r"\b(click|press|open|read|scroll|check|see|look|tab|link|button|page|select|go back)\b",
@@ -2038,9 +2087,10 @@ def _prefetch(conv: str, said: str, recent: str = "") -> str | None:
     m = _WEATHER_Q.search(ask)
     if m:
         place = re.sub(
-            r"\b(right now|now|today|tomorrow|tonight|currently|please)\b",
+            r"\b(right now|now|today|tomorrow|tonight|currently|please"
+            r"|ahora mismo|ahora|hoy|(para )?ma[nñ]ana|esta (noche|tarde)|por favor)\b",
             "",
-            m.group(1),
+            m.group(1) or m.group(2),
             flags=re.I,
         ).strip(" ,")
         if place:
@@ -2180,12 +2230,12 @@ def reply_events(conv: str, messages: list[dict[str, Any]]):
     if draft is not None:
         done = _approved(conv, draft, last)
         if done is not None:
-            yield done
+            yield languages.say(done)
             return
 
     quick = _instant(conv, last)
     if quick is not None:
-        yield quick
+        yield languages.say(quick)
         return
 
     from ultron.server import pilot_mode
@@ -2197,7 +2247,7 @@ def reply_events(conv: str, messages: list[dict[str, Any]]):
         and desktop_control_enabled()
         and pilot_mode.is_a_request(last) is not False
     ):
-        yield from pilot_mode.run(conv, last)
+        yield from (languages.say(part) for part in pilot_mode.run(conv, last))
         return
 
     from ultron.server import assistant_tools
@@ -2215,6 +2265,7 @@ def reply_events(conv: str, messages: list[dict[str, Any]]):
     guard = {
         "role": "system",
         "content": f"{_guard_prompt()}{memory}{_self_awareness()}{_recent_steps()} Current local time: {datetime.now():%A %d %B %Y, %I:%M %p}."
+        + languages.reply_rule()
         + (_ADHD_STYLE if _adhd_on() else ""),
     }
     said_before = [
@@ -2449,7 +2500,7 @@ def reply_events(conv: str, messages: list[dict[str, Any]]):
             yield (" " if shown else "") + _announce(_DRAFTS[conv])
             return
         if conv in _FINAL:
-            yield (" " if shown else "") + _FINAL.pop(conv)
+            yield (" " if shown else "") + languages.say(_FINAL.pop(conv))
             return
     msg = _chat(convo, tools=False)
     # Out of rounds: never show raw "<tool_call>" text to the user.
@@ -2457,7 +2508,10 @@ def reply_events(conv: str, messages: list[dict[str, Any]]):
         r"<tool_call>.*?(</tool_call>|$)", "", msg.get("content") or "", flags=re.S
     ).strip()
     yield (" " if shown else "") + (
-        text or "I ran out of steps before finishing that. Ask me to continue."
+        text
+        or languages.say(
+            "I ran out of steps before finishing that. Ask me to continue."
+        )
     )
 
 
@@ -2563,12 +2617,12 @@ def ultron_reply(req: _ReplyRequest, request: Request) -> dict[str, Any]:
     _check(request, json_body=True)
     req.conversation_id = _conv(request, req.conversation_id)
     if _unverified_spoken_reply(req.conversation_id, req.spoken, req.messages):
-        return {"text": _UNVERIFIED.strip(), "draft_pending": True}
+        return {"text": languages.say(_UNVERIFIED.strip()), "draft_pending": True}
     try:
         text, pending = reply(req.conversation_id, req.messages)
     except _NoBrain as exc:
         logger.warning("Ultron reply failed: %s", exc)
-        raise HTTPException(status_code=503, detail=str(exc)) from exc
+        raise HTTPException(status_code=503, detail=languages.say(str(exc))) from exc
     from ultron.server import assistant_tools
 
     assistant_tools.remember_said(text)
@@ -2590,7 +2644,7 @@ def ultron_reply_stream(req: _ReplyRequest, request: Request) -> StreamingRespon
 
         said = ""  # each sentence is remembered as soon as it's complete
         if _unverified_spoken_reply(req.conversation_id, req.spoken, req.messages):
-            yield _UNVERIFIED
+            yield languages.say(_UNVERIFIED)
             return
         try:
             messages = req.messages
@@ -2737,8 +2791,8 @@ def _explain_brain_error(exc: Exception) -> dict[str, Any]:
         steps = ["ultron doctor --try", f"Check Ollama is running at {LOCAL_URL}"]
     return {
         "cause": cause,
-        "message": message,
-        "steps": steps,
+        "message": languages.say(message),
+        "steps": [languages.say(step) for step in steps],
         "provider": provider,
         "model": model,
         "error": f"{type(exc).__name__}: {exc}"[:400],
@@ -2895,7 +2949,7 @@ def ultron_pilot(request: Request, on: bool) -> dict[str, Any]:
     _check(request)
     from ultron.server import pilot_mode
 
-    return {"say": _pilot(on), "on": pilot_mode.STATE["on"]}
+    return {"say": languages.say(_pilot(on)), "on": pilot_mode.STATE["on"]}
 
 
 @ultron_router.post("/v1/ultron/sentinel")

@@ -23,6 +23,7 @@ from typing import Any, NamedTuple
 
 import psutil
 
+from ultron.languages import spanish
 from ultron.server import screen_text
 
 TOOLS = [
@@ -178,7 +179,8 @@ NAMES = {t["function"]["name"] for t in TOOLS}
 _RISKY = re.compile(
     r"\b(delete|remove|erase|format|uninstall|install|send|post|publish|submit|buy|pay|purchase|order|"
     r"transfer|empty recycle|reset|sign out|log ?out|shut ?down|restart|turn off|allow|grant|accept|agree)\b"
-    r"|^close( tab| window)?$",  # the browser's own Close shuts every tab
+    r"|^close( tab| window)?$"  # the browser's own Close shuts every tab
+    rf"|\b(?:{spanish.RISKY})(?!\w)|^cerrar( pesta[nñ]a| ventana)?$",
     re.I,
 )
 _TEXT_BOXES = {"Edit", "Document", "ComboBox"}
@@ -198,10 +200,13 @@ _RISKY_KEYS = {
 _SUBMIT_KEYS = {"enter", "return", "ctrl+enter", "ctrl+return"}
 _OUTBOUND = re.compile(
     r"\b(send|post|publish|submit|reply|tweet|comment|share|buy|pay|purchase|"
-    r"place order|checkout|check out|transfer)\b",
+    r"place order|checkout|check out|transfer)\b"
+    rf"|\b(?:{spanish.OUTBOUND})(?!\w)",
     re.I,
 )
-_SEARCH_BOX = re.compile(r"search|address|find|filter|url|go to", re.I)
+_SEARCH_BOX = re.compile(
+    r"search|address|find|filter|url|go to|busca|b[uú]squeda|filtrar", re.I
+)
 
 
 # Spellings press() treats as the same key, so the approval check sees them too.
@@ -975,7 +980,7 @@ def _point(win: Any, app: str, args: dict[str, Any]) -> Any:
 
 
 _CHANGED = "The window changed since I asked, so I did nothing. Ask me again."
-_DROP_RISKY = re.compile(r"\b(recycle bin|trash|bin)\b", re.I)
+_DROP_RISKY = re.compile(r"\b(recycle bin|trash|bin|papelera)\b", re.I)
 
 
 def _reads(written: str) -> str:
@@ -1197,7 +1202,11 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
                 str(args.get("text", ""))[:2000],
                 str(args.get("field", "") or "").strip(),
             )
-            if re.search(r"pass(word|code)|\bpin\b|otp|cvv|card number", field, re.I):
+            if re.search(
+                r"pass(word|code)|\bpin\b|otp|cvv|card number|" + spanish.SECRET_FIELD,
+                field,
+                re.I,
+            ):
                 return "I don't type passwords, PINs, codes or card numbers. Please type that yourself."
             if args.get("id") is not None:
                 ctrl, why = _numbered(win, args["id"])

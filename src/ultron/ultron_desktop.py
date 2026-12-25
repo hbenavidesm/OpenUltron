@@ -40,7 +40,7 @@ from urllib.parse import urlparse
 import httpx
 import numpy as np
 
-from ultron import first_run, voice_id
+from ultron import first_run, languages, voice_id
 from ultron.core.paths import get_config_dir
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -85,18 +85,25 @@ _DEFAULTS = {
     "pause_s": 1.1,
 }
 _HALLUCINATION = re.compile(
-    r"^\W*(thank you|thanks for watching|you|bye|\.+|okay)\W*$", re.I
+    r"^\W*(thank you|thanks for watching|you|bye|\.+|okay|gracias"
+    r"|gracias por ver( el v[ií]deo)?|subt[ií]tulos (realizados )?por.*|adi[oó]s)\W*$",
+    re.I,
 )
 _STOP = re.compile(
-    r"^\W*(stop|wait|enough|quiet|shut up|cancel|ruko|bas|chup)\b\W*$", re.I
+    r"^\W*(stop|wait|enough|quiet|shut up|cancel|ruko|bas|chup"
+    r"|para|detente|espera|basta|ya basta|silencio|c[aá]llate|alto|cancela)\b\W*$",
+    re.I,
 )
 # ponytail: speech-to-text spellings of "Ultron"; add more here if it misses you.
 _ULTRON = r"(ultron|ultrons|iron ?tron|iron throne|ultran|ultrin|altron|alltron|all tron|ul tron|ultra on|ultraon|old ron|ultrón)"
-_WAKE_PREFIX = re.compile(r"^\W*(hey|hi|he|okay|ok)?\W*" + _ULTRON + r"\b\W*", re.I)
+_WAKE_PREFIX = re.compile(
+    r"^\W*(hey|hi|he|okay|ok|oye|hola)?\W*" + _ULTRON + r"\b\W*", re.I
+)
 _WAKE_ANY = re.compile(
     r"\b" + _ULTRON + r"\b", re.I
 )  # detection: "Ultron" anywhere in the burst
 _STT_HINTS = "Ultron, bug bounty, recon, scope, findings, Telegram, Gmail, calendar, reminder, YouTube, Chrome."
+_STT_HINTS_ES = "Ultron, correo, calendario, recordatorio, volumen, abre, cierra, clima, Telegram, Gmail, YouTube, Chrome."
 _VIRTUAL = re.compile(
     r"virtual|oculus|vad|stereo mix|sound mapper|hands-free|cable|voicemeeter", re.I
 )
@@ -197,7 +204,17 @@ def _uses_local_omniroute() -> bool:
 
 
 def _stt_language() -> str:
-    return os.environ.get("ULTRON_STT_LANGUAGE", "").strip().lower() or "en"
+    return (
+        os.environ.get("ULTRON_STT_LANGUAGE", "").strip().lower() or languages.current()
+    )
+
+
+def _stt_model() -> str:
+    """The Whisper model that hears you. The .en ones know no other language, and the
+    multilingual base mishears Spanish too often to act on it."""
+    return os.environ.get("ULTRON_DESKTOP_STT", "").strip() or (
+        "base.en" if _stt_language() == "en" else "small"
+    )
 
 
 def _omniroute_cmd() -> str | None:
@@ -675,6 +692,12 @@ def _persona(text: str) -> str:
             text,
             flags=re.I,
         )
+        text = re.sub(
+            r"\b(cread[oa]|hech[oa]) por (mi|tu|su) creador\b",
+            lambda m: f"{m[1]} por {creator}",
+            text,
+            flags=re.I,
+        )
     return text
 
 
@@ -693,7 +716,7 @@ class Brain:
     def system_prompt(cls) -> str:
         reply_language = os.environ.get("ULTRON_REPLY_LANGUAGE", "").strip()
         if not reply_language:
-            return cls.SYSTEM
+            return cls.SYSTEM + languages.reply_rule()
         return f"{cls.SYSTEM} Always reply in {reply_language}, whatever language the request is in."
 
     def ask(self, text: str, on_text=None) -> str:
@@ -731,7 +754,7 @@ class Brain:
                         pending = pending[m.end() :]
         except Exception as exc:
             log.warning("Brain request failed: %s", exc)
-            full = full or "Sorry sir, I can't reach my brain right now."
+            full = full or languages.say("Sorry sir, I can't reach my brain right now.")
             pending = pending or full
         if gen == self.mouth.gen:
             self.mouth.say(_persona(pending))
@@ -790,7 +813,11 @@ def list_mics() -> list[str]:
 
 # "Learn my voice" opens the voice setup in the window (recording there, never by ear:
 # by ear it learned Ultron's own prompts). The server answers it and "forget my voice".
-_LEARN = re.compile(r"\b(learn|train on|record|set up|remember) my voice\b", re.I)
+_LEARN = re.compile(
+    r"\b(learn|train on|record|set up|remember) my voice\b"
+    r"|\b(aprende|graba|registra|memoriza|reconoce|configura) mi voz\b",
+    re.I,
+)
 
 
 class Ears:
@@ -805,7 +832,7 @@ class Ears:
         # first moment of every burst of speech (~0.3 s on an idle CPU), then base.en hears the rest.
         wake = WhisperModel("tiny.en", device="cpu", compute_type="int8", cpu_threads=2)
         stt = WhisperModel(
-            os.environ.get("ULTRON_DESKTOP_STT", "base.en"),
+            _stt_model(),
             device="cpu",
             compute_type="int8",
         )
@@ -949,7 +976,7 @@ class Ears:
             if not voiced and time.time() - start > 5:
                 self.app.set_state("idle")
                 if wake_word:
-                    self.app.mouth.say("Yes, sir?")
+                    self.app.mouth.say(languages.say("Yes, sir?"))
                     self.app.conversing = True
                 return
         audio = np.concatenate(frames).astype(np.float32) / 32768.0
@@ -961,7 +988,7 @@ class Ears:
             language=_stt_language(),
             beam_size=5,
             vad_filter=True,
-            initial_prompt=_STT_HINTS,
+            initial_prompt=_STT_HINTS_ES if _stt_language() == "es" else _STT_HINTS,
             hotwords=os.environ.get("ULTRON_STT_HOTWORDS", "").strip() or None,
         )
         text = " ".join(seg.text for seg in segs).strip()
@@ -969,7 +996,7 @@ class Ears:
         log.info("Heard: %s", text[:200])
         if not text or _HALLUCINATION.match(text):
             if wake_word:
-                self.app.mouth.say("Yes, sir?")
+                self.app.mouth.say(languages.say("Yes, sir?"))
                 self.app.conversing = True
             return
         if not owner_voice(audio):
@@ -1347,8 +1374,10 @@ class Widget:
         if IS_WIN:  # Pilot (and its pill) is Windows-only for now
             self._pill_init(tk, sw)
         self.menu = tk.Menu(self.win, tearoff=0)
-        self.menu.add_command(label="Open Ultron", command=open_hud)
-        self.menu.add_command(label="Hide this widget", command=app.toggle_widget)
+        self.menu.add_command(label=languages.say("Open Ultron"), command=open_hud)
+        self.menu.add_command(
+            label=languages.say("Hide this widget"), command=app.toggle_widget
+        )
         popup = lambda e: self.menu.tk_popup(e.x_root, e.y_root)  # noqa: E731
         events = [
             ("<ButtonPress-1>", self._down),
@@ -1360,7 +1389,8 @@ class Widget:
             # The way out when the menu bar icon could not be shown, and macOS's
             # own right click: button 2 on a mouse, Control-click on a trackpad.
             self.menu.add_command(
-                label="Quit Ultron", command=lambda: app.quit(app.icon, None)
+                label=languages.say("Quit Ultron"),
+                command=lambda: app.quit(app.icon, None),
             )
             events += [("<Button-2>", popup), ("<Control-Button-1>", popup)]
         for ev, fn in events:
@@ -1581,6 +1611,7 @@ class UltronApp:
             return
         tip = self.TIPS.get(self.state or "starting", "Ultron")
         word = self.MODES.get(self.mode)
+        tip, word = languages.say(tip), languages.say(word) if word else ""
         self.icon.title = f"{tip} · {word}" if word else tip
 
     def _read_mode(self) -> None:
@@ -1680,51 +1711,53 @@ class UltronApp:
             for n in list_mics()
         ]
         return pystray.Menu(
-            Item("Open Ultron", lambda *_: open_hud(), default=True),
+            Item(languages.say("Open Ultron"), lambda *_: open_hud(), default=True),
             Item(
-                "Floating widget",
+                languages.say("Floating widget"),
                 lambda *_: self.toggle_widget(),
                 checked=lambda _i: self.s.get("widget", True),
             ),
             Item(
-                'Listening ("Ultron")',
+                languages.say('Listening ("Ultron")'),
                 self._toggle("listening"),
                 checked=lambda _i: self.s["listening"],
             ),
             Item(
-                "Private voice (offline, robotic)",
+                languages.say("Private voice (offline, robotic)"),
                 self._toggle("private_voice"),
                 checked=lambda _i: self.s["private_voice"],
             ),
             Item(
-                lambda _i: f"Brain: {self.MODES.get(self.mode, 'checking…')}",
+                lambda _i: languages.say(
+                    f"Brain: {self.MODES.get(self.mode, 'checking…')}"
+                ),
                 lambda *_: None,
                 enabled=False,
             ),
-            Item("Microphone", pystray.Menu(*mics)),
+            Item(languages.say("Microphone"), pystray.Menu(*mics)),
             Item(
-                "Start with Windows" if IS_WIN else "Start at login",
+                languages.say("Start with Windows" if IS_WIN else "Start at login"),
                 lambda *_: set_autostart(not autostart_on()),
                 checked=lambda _i: autostart_on(),
             ),
             Item(
-                "Start Ollama with Ultron",
+                languages.say("Start Ollama with Ultron"),
                 lambda *_: self._toggle_ollama(),
                 checked=lambda _i: bool(self.s.get("ollama_autostart", False)),
             ),
             Item(
-                "Pilot mode (I drive the PC)",
+                languages.say("Pilot mode (I drive the PC)"),
                 lambda *_: self._set_pilot(not self.pilot),
                 checked=lambda _i: bool(self.pilot),
             ),
             pystray.Menu.SEPARATOR,
             Item(
-                "Support Ultron",
+                languages.say("Support Ultron"),
                 lambda *_: webbrowser.open(
                     "https://github.com/codeWithNitish01/OpenUltron#support-ultron"
                 ),
             ),
-            Item("Quit Ultron", self.quit),
+            Item(languages.say("Quit Ultron"), self.quit),
         )
 
     def _toggle_ollama(self) -> None:
@@ -1758,6 +1791,7 @@ class UltronApp:
     def notify(self, text: str) -> None:
         """A notification from the tray icon (best effort). macOS: Notification
         Centre, because the menu bar icon there cannot show one."""
+        text = languages.say(text)
         try:
             if IS_MAC:
                 _mac_notify(text)
@@ -1789,7 +1823,7 @@ class UltronApp:
         self.set_state("idle")
         threading.Thread(target=self._events, daemon=True, name="ultron-events").start()
         threading.Thread(target=self.ears.run, daemon=True, name="ultron-ears").start()
-        self.mouth.say("Ultron online.")
+        self.mouth.say(languages.say("Ultron online."))
 
     def run(self) -> None:
         import pystray

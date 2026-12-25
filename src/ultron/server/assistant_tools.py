@@ -43,6 +43,7 @@ from ultron import languages
 from ultron.core.paths import get_config_dir
 from ultron.core.utils import open_path
 from ultron.first_run import ollama_host
+from ultron.languages import spanish
 from ultron.server.ultron_safety import _lock, db, looks_secret
 
 logger = logging.getLogger(__name__)
@@ -354,8 +355,9 @@ def _scheduler() -> None:
                     "UPDATE reminders SET done=1 WHERE id=?", [(r[0],) for r in due]
                 )
             for _id, text in due:
-                push_event("reminder", f"Reminder: {text}")
-                _telegram(f"⏰ Reminder: {text}")
+                said = languages.say(f"Reminder: {text}")
+                push_event("reminder", said)
+                _telegram(f"⏰ {said}")
             now = datetime.now()
             today = now.strftime("%Y-%m-%d")
             # ponytail: one brief per day, between the set time and noon (PC may boot late).
@@ -485,7 +487,7 @@ def read_screen(question: str) -> str:
                 {
                     "role": "user",
                     "content": (question or "Describe what is on this screen.")
-                    + " Answer briefly in plain English.",
+                    + f" Answer briefly in plain {languages.get(languages.current())['name']}.",
                     "images": [base64.b64encode(buf.getvalue()).decode()],
                 }
             ],
@@ -527,7 +529,7 @@ _SKIP_DIRS = {
 }
 _SECRET_FILE = re.compile(
     r"(\.env$|\.pem$|\.key$|\.pfx$|\.p12$|\.kdbx$|id_rsa|id_ed25519|password|passwd|secret|"
-    r"credential|wallet|seed|recovery|cloud-keys|token)",
+    r"credential|wallet|seed|recovery|cloud-keys|token|" + spanish.SECRET_FILE + ")",
     re.I,
 )
 _RISKY_EXT = {
@@ -689,6 +691,13 @@ def _clipboard() -> str:
 # -- dispatcher ------------------------------------------------------------------------
 
 
+def _top_news() -> tuple[str, str]:
+    """The news search for the morning brief: (words, region)."""
+    if languages.current() == "es":
+        return ("noticias principales de hoy", "xl-es")  # Latin America
+    return ("India top news today", "us-en")
+
+
 def run(name: str, args: dict[str, Any], said: str) -> Any:
     if name == "remember":
         fact = re.sub(r"\s+", " ", str(args.get("fact", ""))).strip()[:300]
@@ -799,7 +808,7 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
                 {"title": n.get("title"), "source": n.get("source")}
                 for n in __import__("ddgs")
                 .DDGS()
-                .news("India top news today", max_results=4)
+                .news(_top_news()[0], region=_top_news()[1], max_results=4)
             ],
         }
         for key, fn in parts.items():
@@ -821,7 +830,8 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
     if name == "read_screen":
         if not _asked(
             said,
-            r"\b(screen|display|monitor|window|looking at|on my (pc|laptop|computer)|dekh|see this|what('s| is) this)\b",
+            r"\b(screen|display|monitor|window|looking at|on my (pc|laptop|computer)|dekh|see this|what('s| is) this"
+            r"|pantalla|ventana|qu[eé] (estoy viendo|es esto|ves))\b",
         ):
             return "Only look at the screen when the user asks about their screen."
         # The local model's answer goes straight to the user; the cloud model never sees it.
@@ -924,7 +934,10 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
         return f"Opened {p.name}."
 
     if name == "read_clipboard":
-        if not _asked(said, r"\b(clipboard|copied|copy|paste)\b"):
+        if not _asked(
+            said,
+            r"\b(clipboard|copied|copy|paste|portapapeles|copi[eéa]\w*|pega\w*)(?!\w)",
+        ):
             return "Only read the clipboard when the user asks about what they copied."
         text = _clipboard()[:4000]
         return _untrusted("the clipboard", text or "(the clipboard has no text)")

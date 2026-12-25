@@ -143,11 +143,14 @@ def look(
 _COMMAND = re.compile(
     r"\s*(please\s+|can you\s+|could you\s+|now\s+)?"
     r"(open|click|close|type|press|go to|navigate|search|scroll|play|pause|launch|"
-    r"start|switch|minimi[sz]e|maximi[sz]e|select|log ?in|sign ?in)\b",
+    r"start|switch|minimi[sz]e|maximi[sz]e|select|log ?in|sign ?in|"
+    r"abre|cierra|haz clic|escribe|presiona|busca|baja|sube|pausa|reproduce|inicia)\b",
     re.I,
 )
 _ABOUT_VIEW = re.compile(
-    r"\b(this|these|that one|holding|camera|see|look|wearing|my (face|hand))\b", re.I
+    r"\b(this|these|that one|holding|camera|see|look|wearing|my (face|hand)|"
+    r"est[eao]s?|es[eao]s?|c[aá]mara|ves|mira|mi (cara|mano))\b",
+    re.I,
 )
 
 

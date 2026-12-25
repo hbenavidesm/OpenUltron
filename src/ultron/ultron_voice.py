@@ -17,7 +17,10 @@ import numpy as np
 
 from ultron import languages
 
-VOICE = os.environ.get("ULTRON_VOICE", "en-US-ChristopherNeural")
+# The pack of the language Ultron speaks (ULTRON_LANGUAGE) names its voice.
+VOICE = (
+    os.environ.get("ULTRON_VOICE") or languages.get(languages.current())["tts_voice"]
+)
 PITCH = os.environ.get("ULTRON_PITCH", "-12Hz")
 RATE = os.environ.get("ULTRON_RATE", "-6%")
 # Hindi (Devanagari) read by an English voice comes out mangled: it gets a Hindi voice.
@@ -32,6 +35,8 @@ def is_hindi(text: str) -> bool:
     """Devanagari, or mostly Hindi words written in Latin letters."""
     if re.search(languages.get("hi")["script"], text):
         return True
+    if languages.current() not in ("en", "hi"):
+        return False  # "no se sabe si se puede": Spanish shares some of these words
     words = re.findall(r"[a-z]+", text.lower())
     hits = sum(w in _HINGLISH for w in words)
     return hits >= 2 and hits >= 0.25 * len(words)

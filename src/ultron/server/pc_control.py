@@ -26,6 +26,7 @@ from urllib.parse import quote_plus, urlparse
 
 import psutil
 
+from ultron import languages
 from ultron.core.utils import open_path
 
 _MAC = sys.platform == "darwin"
@@ -355,10 +356,12 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
         key = re.sub(
             r"^(the|my)\s+|\s+(browser|app|application|program)$", "", target.lower()
         ).strip()
+        if (english := languages.app_name(key)) != key:  # "la calculadora"
+            target = key = english
         # Already open? Bring it forward rather than start one more copy each time.
-        if not re.search(r"\bnew\b|\banother\b", said, re.I) and (
-            hwnd := _running(key)
-        ):
+        if not re.search(
+            r"\bnew\b|\banother\b|\bnuev[oa]\b|\botr[oa]\b", said, re.I
+        ) and (hwnd := _running(key)):
             from ultron.server.desktop_control import focus
 
             focus(hwnd)
@@ -441,7 +444,7 @@ def run(name: str, args: dict[str, Any], said: str) -> Any:
         }
 
     if name == "close_app":
-        target = str(args.get("name", "")).strip()
+        target = languages.app_name(str(args.get("name", "")).strip())
         procs = _match_processes(target)
         if not procs:
             return f"{target} isn't running (or it's a protected system app I won't close)."
