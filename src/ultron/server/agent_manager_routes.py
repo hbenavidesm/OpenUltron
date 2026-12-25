@@ -31,6 +31,19 @@ except ImportError:
     raise ImportError("fastapi and pydantic are required for server routes")
 
 logger = logging.getLogger("ultron.server.agent_manager")
+
+
+def _auto_confirm(_prompt: str) -> bool:
+    """Answer a tool's "are you sure?" when nobody is there to be asked.
+
+    On the owner's own PC these agents run unattended by design, so it is yes.
+    In server mode it is no: a tool that needs a person's word (shell_exec, file
+    writes) must not run on a shared machine because no one could be asked."""
+    from ultron.phone_link import server_mode
+
+    return not server_mode()
+
+
 _MEMORY_BACKEND_LOCK_SETUP = threading.Lock()
 _MCP_LOCK_SETUP = threading.Lock()
 
@@ -1031,7 +1044,7 @@ async def _stream_managed_agent(
                     max_turns=int(config.get("max_turns", 8)),
                     temperature=float(config.get("temperature", 0.3)),
                     interactive=True,
-                    confirm_callback=lambda _prompt: True,
+                    confirm_callback=_auto_confirm,
                 )
                 if resolved_toolkit.mcp_clients:
                     dr_agent._mcp_clients = resolved_toolkit.mcp_clients
@@ -1320,7 +1333,7 @@ async def _stream_managed_agent(
         tools=resolved_toolkit.instances,
         bus=bus,
         interactive=True,
-        confirm_callback=lambda _prompt: True,
+        confirm_callback=_auto_confirm,
         capability_policy=getattr(app_state, "capability_policy", None),
         rate_limiter=getattr(app_state, "rate_limiter", None),
         agent_id=agent_id,
@@ -1891,7 +1904,7 @@ def create_agent_manager_router(
                                     ),
                                     agent_id=agent_id,
                                     interactive=True,
-                                    confirm_callback=lambda _prompt: True,
+                                    confirm_callback=_auto_confirm,
                                 )
 
                                 def handler(text: str) -> str:
@@ -1974,7 +1987,7 @@ def create_agent_manager_router(
                                     ),
                                     agent_id=agent_id,
                                     interactive=True,
-                                    confirm_callback=lambda _prompt: True,
+                                    confirm_callback=_auto_confirm,
                                 )
                         bus = getattr(request.app.state, "bus", None)
                         if bus is None:

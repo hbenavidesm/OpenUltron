@@ -32,7 +32,7 @@ TestCommonChannel = make_common_channel_tests(
 
 @pytest.mark.parametrize(
     ("allowlist", "accepted"),
-    [("111, -222", ["111", "-222"]), ("", ["999", "111", "-222"])],
+    [("111, -222", ["111", "-222"]), ("", [])],
 )
 def test_configured_allowlist_gates_handlers_and_events(
     tmp_path, monkeypatch, allowlist, accepted

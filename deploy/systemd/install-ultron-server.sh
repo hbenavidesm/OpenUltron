@@ -2,13 +2,15 @@
 # Ultron as an always-on server on a Linux machine with no screen (systemd).
 #
 # The phone app and other computers of the owner reach it through Tailscale; the
-# server itself listens on 127.0.0.1 only and answers remote requests only with
-# the pairing key. It runs as its own user, `ultron`, with no sudo and no Docker
-# access, so it cannot touch the other services of the machine.
+# server itself listens on 127.0.0.1 only. It runs as its own user, `ultron`, with
+# no sudo and no Docker access, and in server mode (ULTRON_SERVER_MODE=1): every
+# caller needs the pairing key, even from this machine, and the agent API that can
+# run shell commands is not served.
 #
 # Usage (as root):
 #   install-ultron-server.sh install   create the user, fetch the code, start the service
 #   install-ultron-server.sh pair      make the phone pairing key and show it once
+#   install-ultron-server.sh unpair    delete that key: every device is locked out
 #   install-ultron-server.sh status    is it running, is a phone paired
 #   install-ultron-server.sh remove    stop and remove the service (keeps data and user)
 #
@@ -58,6 +60,7 @@ install() {
 
   if [[ ! -x "$HOME_DIR/.local/bin/uv" ]]; then
     as_ultron sh -c 'curl -LsSf https://astral.sh/uv/install.sh | env UV_NO_MODIFY_PATH=1 sh'
+    [[ -x "$HOME_DIR/.local/bin/uv" ]] || die "uv could not be installed (is astral.sh reachable?)"
   fi
   if [[ -d "$SRC/.git" ]]; then
     as_ultron git -C "$SRC" fetch --depth 1 origin "$REF"
@@ -65,7 +68,10 @@ install() {
   else
     as_ultron git clone --depth 1 --branch "$REF" "$REPO" "$SRC"
   fi
-  (cd "$SRC" && as_ultron "$HOME_DIR/.local/bin/uv" sync --python 3.11 \
+  # Without server mode any local user or container would have full access.
+  grep -q '^def server_mode' "$SRC/src/ultron/phone_link.py" ||
+    die "$REPO ($REF) has no server mode; set ULTRON_REPO and ULTRON_REF to a version that does"
+  (cd "$SRC" && as_ultron "$HOME_DIR/.local/bin/uv" sync --locked --python 3.11 \
     --extra desktop --extra ultron-desktop)
 
   as_ultron mkdir -p "$CONF"
@@ -88,6 +94,11 @@ User=$RUN_AS
 WorkingDirectory=$SRC
 Environment=HOME=$HOME_DIR
 Environment=OLLAMA_HOST=$OLLAMA_URL
+Environment=ULTRON_SERVER_MODE=1
+Environment=ULTRON_DISABLE_AUTO_SEARCH=1
+Environment=ULTRON_DISABLE_CLOUD_VOICE=1
+Environment=ULTRON_DISABLE_BUGBOUNTY=1
+Environment=OPENJARVIS_NO_UPDATE_CHECK=1
 ExecStart=$SRC/.venv/bin/python -m ultron.cli serve --host 127.0.0.1 --port $PORT
 Restart=on-failure
 RestartSec=5
@@ -123,28 +134,32 @@ UNIT_EOF
   echo "      3) $0 pair"
 }
 
+link() { (cd "$SRC" && as_ultron "$SRC/.venv/bin/python" -m ultron.phone_link "$1"); }
+
 pair() {
-  local reply key address
-  reply=$(curl -fsS -m 10 -X POST "http://127.0.0.1:$PORT/v1/ultron/phone") ||
-    die "the server is not answering on port $PORT"
-  [[ -f "$CONF/phone.key" ]] || die "the server made no pairing key: $reply"
-  chmod 600 "$CONF/phone.key"  # it is a password: the owner's user only
-  key=$(<"$CONF/phone.key")
+  local key name=""
+  [[ -x "$SRC/.venv/bin/python" ]] || die "Ultron is not installed: run '$0 install' first"
+  key=$(link pair)
   echo "Pairing key (type it in the phone app, Settings > Your PC): $key"
-  address=$(sed -n 's/.*"address":"\([^"]*\)".*/\1/p' <<<"$reply")
-  if [[ -n "$address" ]]; then
-    echo "Address: $address"
-  else
-    echo "No Tailscale address yet: run 'tailscale serve --bg $PORT', then 'tailscale status' for this machine's name."
+  if command -v tailscale >/dev/null; then
+    name=$(tailscale status --json 2>/dev/null | "$SRC/.venv/bin/python" -I -c \
+      'import json,sys; print(json.load(sys.stdin)["Self"]["DNSName"].rstrip("."))' 2>/dev/null) || name=""
   fi
-  echo "Anyone with this key and access to your tailnet can use Ultron. 'unpair' locks all out:"
-  echo "  curl -X DELETE http://127.0.0.1:$PORT/v1/ultron/phone"
+  if [[ -n "$name" ]]; then
+    echo "Address: https://$name"
+  else
+    echo "No Tailscale address: install Tailscale, 'tailscale up', then 'tailscale serve --bg $PORT'."
+  fi
+  echo "Whoever has this key and access to your tailnet can use Ultron. To lock everyone out: $0 unpair"
 }
+
+unpair() { link unpair; }
 
 status() {
   systemctl is-active ultron.service || true
-  curl -fsS -m 5 "http://127.0.0.1:$PORT/v1/ultron/phone" || echo "not answering on port $PORT"
+  curl -fsS -m 5 "http://127.0.0.1:$PORT/health" || echo "not answering on port $PORT"
   echo
+  link status
 }
 
 remove() {
@@ -155,6 +170,6 @@ remove() {
 }
 
 case "${1:-}" in
-  install | pair | status | remove) "$1" ;;
-  *) sed -n '2,17p' "$0" | sed 's/^# \{0,1\}//'; exit 2 ;;
+  install | pair | unpair | status | remove) "$1" ;;
+  *) sed -n '2,/^set /{/^#/s/^# \{0,1\}//p}' "$0"; exit 2 ;;
 esac

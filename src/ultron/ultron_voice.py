@@ -78,7 +78,17 @@ def warm() -> None:
 
 
 def synth(text: str, voice: str | None = None) -> tuple[np.ndarray, int]:
-    """Text -> (mono float32 audio with the Ultron effect, sample rate). Needs internet (Edge TTS)."""
+    """Text -> (mono float32 audio with the Ultron effect, sample rate). Needs internet (Edge TTS).
+
+    ULTRON_DISABLE_CLOUD_VOICE=1 raises instead of sending the reply's text to
+    Microsoft; callers then use their offline voice, as when there is no internet."""
+    if os.environ.get("ULTRON_DISABLE_CLOUD_VOICE", "").strip().lower() in (
+        "1",
+        "true",
+        "yes",
+        "on",
+    ):
+        raise RuntimeError("cloud voice is switched off (ULTRON_DISABLE_CLOUD_VOICE)")
     import edge_tts
     import soundfile as sf
 

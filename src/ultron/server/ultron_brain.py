@@ -1980,7 +1980,14 @@ def _prefetch(conv: str, said: str, recent: str = "") -> str | None:
         ).strip(" ,")
         if place:
             return _run_tool(conv, "get_weather", {"location": place}, said)
-    if len(ask.split()) >= 2 and _LIVE_Q.search(ask) and not _PERSONAL.search(ask):
+    # ULTRON_DISABLE_AUTO_SEARCH=1: nothing the user says goes to a search engine
+    # unless the model asks for a search. This shortcut sends the sentence as said.
+    if (
+        len(ask.split()) >= 2
+        and _LIVE_Q.search(ask)
+        and not _PERSONAL.search(ask)
+        and not _env_disabled("ULTRON_DISABLE_AUTO_SEARCH")
+    ):
         return _run_tool(conv, "web_search", {"query": ask}, said)
     return None
 
@@ -3177,8 +3184,10 @@ def ultron_owner_get(request: Request) -> dict[str, bool]:
 @ultron_router.post("/v1/ultron/owner")
 def ultron_owner_set(request: Request) -> dict[str, Any]:
     """Turn the owner lock on; return the key once so this window keeps acting
-    as owner. Local only (see _check); the key is never logged or committed."""
+    as owner. Only from this PC, never with the phone key alone: that key must
+    not be enough to become the owner. The key is never logged or committed."""
     _check(request)
+    _local_only(request)
     from ultron import owner_lock
 
     return {"locked": True, "key": owner_lock.enable()}
@@ -3187,6 +3196,7 @@ def ultron_owner_set(request: Request) -> dict[str, Any]:
 @ultron_router.delete("/v1/ultron/owner")
 def ultron_owner_del(request: Request) -> dict[str, bool]:
     _check(request)
+    _local_only(request)
     from ultron import owner_lock
 
     owner_lock.disable()

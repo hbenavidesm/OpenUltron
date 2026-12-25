@@ -21,6 +21,14 @@ from ultron.core.registry import ChannelRegistry
 logger = logging.getLogger(__name__)
 
 
+def _chat_allowed(allowed_chat_ids: str, chat_id: str) -> bool:
+    """Whether this chat may give orders. An empty list allows nobody: a bot can
+    be found by anyone, so "no list" must not mean "everyone"."""
+    allowed = {cid.strip() for cid in (allowed_chat_ids or "").split(",")}
+    allowed.discard("")
+    return str(chat_id) in allowed
+
+
 @ChannelRegistry.register("telegram")
 class TelegramChannel(BaseChannel):
     """Native Telegram channel adapter using the Bot API.
@@ -30,7 +38,7 @@ class TelegramChannel(BaseChannel):
     bot_token:
         Telegram Bot API token.  Falls back to ``TELEGRAM_BOT_TOKEN`` env var.
     allowed_chat_ids:
-        Comma-separated list of chat IDs allowed to interact.
+        Comma-separated list of chat IDs allowed to interact. Empty: nobody.
     parse_mode:
         Message parse mode (``Markdown``, ``HTML``, etc.).
     bus:
@@ -501,15 +509,13 @@ class TelegramChannel(BaseChannel):
                 chat_id = str(msg.chat.id)
                 # Enforce allow-list before doing any work (e.g. downloading
                 # a stranger's voice note).
-                if self._allowed_chat_ids:
-                    _allowed = {
-                        cid.strip()
-                        for cid in self._allowed_chat_ids.split(",")
-                        if cid.strip()
-                    }
-                    if chat_id not in _allowed:
-                        logger.debug("Ignoring message from unlisted chat %s", chat_id)
-                        return
+                if not _chat_allowed(self._allowed_chat_ids, chat_id):
+                    logger.warning(
+                        "Ignoring Telegram chat %s: add it to allowed_chat_ids "
+                        "to let it give orders",
+                        chat_id,
+                    )
+                    return
                 text = msg.text or ""
                 voice = getattr(msg, "voice", None) or getattr(msg, "audio", None)
                 if voice is not None:

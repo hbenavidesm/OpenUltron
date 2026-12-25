@@ -150,7 +150,10 @@ def write_keys(values: dict[str, str], path: Path | None = None) -> Path:
     path = path or keys_file()
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
-    tmp.write_text(render(values), encoding="utf-8")
+    from ultron.phone_link import write_secret
+
+    # AI keys, the mail password and the Telegram token: the owner's eyes only.
+    write_secret(tmp, render(values))
     os.replace(tmp, path)  # never a half-written keys file
     return path
 

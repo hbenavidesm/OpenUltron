@@ -1259,7 +1259,7 @@ class TelegramChannelConfig:
     """Per-channel config for Telegram."""
 
     bot_token: str = ""
-    allowed_chat_ids: str = ""
+    allowed_chat_ids: str = ""  # empty: nobody may give orders
     parse_mode: str = "Markdown"
 
 

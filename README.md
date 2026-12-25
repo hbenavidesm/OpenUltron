@@ -325,6 +325,9 @@ OPENROUTER_API_KEY=sk-or-xxxxxxxx
 ULTRON_CREATOR=YourName
 
 # Optional: Telegram bot (get a token from @BotFather)
+# Only chats listed in ~/.openjarvis/config.toml may give orders; no list = nobody:
+#   [channel.telegram]
+#   allowed_chat_ids = "<your chat id>"   (the server log shows the id it refused)
 TELEGRAM_BOT_TOKEN=
 
 # Optional: Gmail read + draft (use a Google "App password", not your real password)

@@ -30,8 +30,9 @@ def locked() -> bool:
 def enable() -> str:
     """Turn the lock on (idempotent); return the key for this window to keep."""
     if not KEY.exists():
-        KEY.parent.mkdir(parents=True, exist_ok=True)
-        KEY.write_text(secrets.token_hex(32), encoding="utf-8")
+        from ultron.phone_link import write_secret
+
+        write_secret(KEY, secrets.token_hex(32))
     return KEY.read_text(encoding="utf-8").strip()
 
 
