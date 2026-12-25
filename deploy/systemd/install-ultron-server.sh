@@ -8,7 +8,7 @@
 # run shell commands is not served.
 #
 # Usage (as root):
-#   install-ultron-server.sh install   create the user, fetch the code, start the service
+#   install-ultron-server.sh install   create the user, fetch the code, start the service (again: update)
 #   install-ultron-server.sh pair      make the phone pairing key and show it once
 #   install-ultron-server.sh unpair    delete that key: every device is locked out
 #   install-ultron-server.sh status    is it running, is a phone paired
@@ -63,6 +63,7 @@ install() {
     [[ -x "$HOME_DIR/.local/bin/uv" ]] || die "uv could not be installed (is astral.sh reachable?)"
   fi
   if [[ -d "$SRC/.git" ]]; then
+    as_ultron git -C "$SRC" remote set-url origin "$REPO"
     as_ultron git -C "$SRC" fetch --depth 1 origin "$REF"
     as_ultron git -C "$SRC" checkout -q FETCH_HEAD
   else
@@ -120,7 +121,8 @@ LockPersonality=true
 WantedBy=multi-user.target
 UNIT_EOF
   systemctl daemon-reload
-  systemctl enable --now ultron.service
+  systemctl enable ultron.service
+  systemctl restart ultron.service # not "enable --now": an update must replace the running version
 
   for _ in $(seq 1 60); do
     curl -fsS -m 2 "http://127.0.0.1:$PORT/health" >/dev/null 2>&1 && break
