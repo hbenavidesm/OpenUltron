@@ -213,7 +213,7 @@ Full write-up: [SECURITY-ASSESSMENT.md](SECURITY-ASSESSMENT.md). Found a vulnera
 
 | | |
 |---|---|
-| OS | Windows 10/11 for Pilot and most PC control (opening apps by name also works on macOS and Linux). The desktop orb runs on Windows and Linux. The server, CLI and HUD also run on macOS. |
+| OS | Windows 10/11 for Pilot and most PC control (opening apps by name also works on macOS and Linux). The desktop orb runs on Windows and Linux, and on macOS as a first version that still needs testing on real Macs. The server, CLI and HUD also run on macOS. |
 | Python | 3.11 – 3.13 |
 | [uv](https://docs.astral.sh/uv/getting-started/installation/) | Python package manager |
 | [Node.js](https://nodejs.org) 22.22+ | HUD frontend + OmniRoute |
@@ -373,6 +373,15 @@ uv sync --extra desktop --extra voice --extra ultron-desktop --extra browser --p
 
 Use Python 3.11 on Linux: the wake word's `tflite-runtime` has no Linux wheels for newer Pythons. The tray icon needs AppIndicator support (on Arch: `libayatana-appindicator`, on Ubuntu: `gir1.2-ayatanaappindicator3-0.1`) plus `uv pip install PyGObject`. Without it the app still runs, but the tray icon does not show on Wayland bars such as Waybar. Tk must be installed too (`tk` / `python3-tk`). Install `espeak-ng` for the private offline voice. The HUD opens in Edge, Chromium, Chrome or Brave if one is installed. Pilot and floating the HUD are Windows-only for now, and the orb shows on a dark square because Tk on Linux has no see-through colour.
 
+**macOS (desktop app with the orb, first version):**
+
+```bash
+uv sync --extra desktop --extra voice --extra ultron-desktop --extra browser
+.venv/bin/python -m ultron.ultron_desktop --open
+```
+
+Start it from Terminal the first time and allow the **Microphone** when macOS asks: the permission belongs to the app that started Python. You get the floating orb, a menu bar icon, the "Ultron" wake word and local speech-to-text. "Private voice" speaks with the Mac's own `say` voice, reminders show in Notification Centre, and "Start at login" adds a login item in `~/Library/LaunchAgents`. The HUD opens as its own window in Edge, Chrome, Brave or Chromium, or in your default browser if none is installed. If the menu bar icon cannot be shown, Ultron still runs: right-click (or Control-click) the orb to quit. Pilot and floating the HUD are Windows-only for now. If a login start hears nothing, macOS has not given that copy of Python the microphone: start it from Terminal instead.
+
 **Any OS (server + HUD in the browser):**
 
 ```bash
@@ -466,7 +475,7 @@ See [CONTRIBUTING.md](CONTRIBUTING.md). Most wanted: **testing the Android app o
 - [ ] One-click Windows installer
 - [ ] Pilot on macOS and Linux
 - [x] Linux desktop orb
-- [ ] macOS desktop orb
+- [ ] macOS desktop orb (first version in; needs testing on real Macs)
 - [ ] Custom wake words from the settings drawer
 - [ ] More free providers in the default OmniRoute combo
 
