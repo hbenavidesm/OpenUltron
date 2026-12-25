@@ -2,7 +2,7 @@
 and always listening for "Ultron".
 
 Run:  .venv\\Scripts\\pythonw.exe -m ultron.ultron_desktop   (Windows)
-      .venv/bin/python -m ultron.ultron_desktop            (Linux)
+      .venv/bin/python -m ultron.ultron_desktop            (Linux, macOS)
 (the tray menu can also make it start at login).
 
 Privacy by design:
@@ -12,7 +12,8 @@ Privacy by design:
 - After a reply Ultron listens for a follow-up for a few seconds only, so
   nearby conversation isn't transcribed and sent to the cloud.
 - "Private voice" in the tray speaks with the offline Windows voice (espeak-ng on
-  Linux), so reply text isn't sent to Microsoft's online neural voice either.
+  Linux, the system's `say` on macOS), so reply text isn't sent to Microsoft's
+  online neural voice either.
 - The mic pauses while the HUD page is listening (no double answers), and
   "Listening" in the tray turns it off completely.
 """
@@ -54,6 +55,17 @@ CHUNK = 1280  # 80 ms, openWakeWord's frame size
 NOWIN = getattr(subprocess, "CREATE_NO_WINDOW", 0)
 RUN_KEY = r"Software\Microsoft\Windows\CurrentVersion\Run"
 IS_WIN = sys.platform == "win32"
+IS_MAC = sys.platform == "darwin"
+# macOS: the per-user login item. launchd starts it with a bare PATH, so the entry
+# carries the PATH this app was started with (Homebrew's ollama, node, omniroute).
+LAUNCH_AGENT = Path.home() / "Library" / "LaunchAgents" / "io.openultron.desktop.plist"
+# macOS: Homebrew and the Ollama app do not always put their tools on a GUI app's PATH.
+_MAC_BIN_DIRS = (
+    "/opt/homebrew/bin",
+    "/usr/local/bin",
+    "/Applications/Ollama.app/Contents/Resources",
+)
+_MAC_SAY = Path("/usr/bin/say")  # macOS's built-in offline voice
 AUTOSTART = (
     Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
     / "autostart"
@@ -193,7 +205,19 @@ def _omniroute_cmd() -> str | None:
     appdata = os.environ.get("APPDATA")
     if appdata and (npm := Path(appdata) / "npm" / "omniroute.cmd").exists():
         return str(npm)
-    return shutil.which("omniroute")
+    return shutil.which("omniroute") or _mac_tool("omniroute")
+
+
+def _mac_tool(name: str) -> str | None:
+    """macOS: a command-line tool in the folders Homebrew and the Ollama app use,
+    for when this app was started with a PATH that leaves them out."""
+    if not IS_MAC:
+        return None
+    for d in _MAC_BIN_DIRS:
+        exe = Path(d) / name
+        if exe.is_file() and os.access(exe, os.X_OK):
+            return str(exe)
+    return None
 
 
 _LOOPBACK = ("127.0.0.1", "localhost", "::1", "0.0.0.0")
@@ -210,7 +234,7 @@ def _ollama_cmd() -> str | None:
         exe = Path(local) / "Programs" / "Ollama" / "ollama.exe"
         if exe.exists():
             return str(exe)
-    return None
+    return _mac_tool("ollama")
 
 
 def _is_local_ollama(url: str) -> bool:
@@ -394,6 +418,30 @@ def stop_services() -> None:
 
 
 def set_autostart(on: bool) -> None:
+    if IS_MAC:
+        if on:
+            import plistlib
+
+            LAUNCH_AGENT.parent.mkdir(parents=True, exist_ok=True)
+            LAUNCH_AGENT.write_bytes(
+                plistlib.dumps(
+                    {
+                        "Label": LAUNCH_AGENT.stem,
+                        "ProgramArguments": [
+                            sys.executable,
+                            "-m",
+                            "ultron.ultron_desktop",
+                        ],
+                        "RunAtLoad": True,
+                        "ProcessType": "Interactive",
+                        "WorkingDirectory": str(ROOT),
+                        "EnvironmentVariables": {"PATH": os.environ.get("PATH", "")},
+                    }
+                )
+            )
+        else:
+            LAUNCH_AGENT.unlink(missing_ok=True)
+        return
     if not IS_WIN:
         if on:
             AUTOSTART.parent.mkdir(parents=True, exist_ok=True)
@@ -420,6 +468,8 @@ def set_autostart(on: bool) -> None:
 
 
 def autostart_on() -> bool:
+    if IS_MAC:
+        return LAUNCH_AGENT.is_file()
     if not IS_WIN:
         return AUTOSTART.is_file()
     import winreg
@@ -539,7 +589,12 @@ class Mouth:
 
     def _local(self, text: str, gen: int) -> None:
         if not IS_WIN:
-            espeak = shutil.which("espeak-ng") or shutil.which("espeak")
+            # macOS ships its own offline voice; `say` reads the text from stdin too.
+            espeak = (
+                str(_MAC_SAY)
+                if IS_MAC and _MAC_SAY.is_file()
+                else shutil.which("espeak-ng") or shutil.which("espeak")
+            )
             if not espeak:
                 log.warning("No offline voice: install espeak-ng")
                 return
@@ -936,36 +991,59 @@ class Ears:
 # -- HUD window + floating widget ------------------------------------------------------------------
 
 
+# macOS app bundle -> its executable, in the order they are tried.
+_MAC_BROWSERS = (
+    ("Microsoft Edge.app", "Microsoft Edge"),
+    ("Google Chrome.app", "Google Chrome"),
+    ("Brave Browser.app", "Brave Browser"),
+    ("Chromium.app", "Chromium"),
+)
+
+
 def _find_browser() -> Path | None:
-    """Edge on Windows, else the first Chromium-family browser on PATH."""
-    return next(
-        (
-            p
-            for p in (
-                Path(os.environ.get("ProgramFiles(x86)", ""))
-                / "Microsoft/Edge/Application/msedge.exe",
-                Path(os.environ.get("ProgramFiles", ""))
-                / "Microsoft/Edge/Application/msedge.exe",
-            )
-            if p.is_file()
-        ),
-        None,
-    ) or next(  # Linux: any Chromium-family browser can open the HUD as an app window
-        (
-            Path(p)
-            for n in (
-                "microsoft-edge-stable",
-                "microsoft-edge",
-                "chromium",
-                "chromium-browser",
-                "google-chrome-stable",
-                "google-chrome",
-                "brave-browser",
-                "brave",
-            )
-            if not IS_WIN and (p := shutil.which(n))
-        ),
-        None,
+    """Edge on Windows, a Chromium-family app on macOS, else the first one on PATH.
+    None (macOS with Safari only, say) opens the HUD in the default browser."""
+    return (
+        next(
+            (
+                p
+                for p in (
+                    Path(os.environ.get("ProgramFiles(x86)", ""))
+                    / "Microsoft/Edge/Application/msedge.exe",
+                    Path(os.environ.get("ProgramFiles", ""))
+                    / "Microsoft/Edge/Application/msedge.exe",
+                )
+                if p.is_file()
+            ),
+            None,
+        )
+        or next(  # macOS: the same browsers live in app bundles, not on PATH
+            (
+                exe
+                for apps in (Path("/Applications"), Path.home() / "Applications")
+                for app, name in _MAC_BROWSERS
+                if IS_MAC
+                and (exe := apps / app / "Contents" / "MacOS" / name).is_file()
+            ),
+            None,
+        )
+        or next(  # Linux: any Chromium-family browser can open the HUD as an app window
+            (
+                Path(p)
+                for n in (
+                    "microsoft-edge-stable",
+                    "microsoft-edge",
+                    "chromium",
+                    "chromium-browser",
+                    "google-chrome-stable",
+                    "google-chrome",
+                    "brave-browser",
+                    "brave",
+                )
+                if not IS_WIN and (p := shutil.which(n))
+            ),
+            None,
+        )
     )
 
 
@@ -1159,13 +1237,16 @@ def widget_label_font(size: int) -> tuple[str, int, str]:
     size is given in pixels instead (a negative size). At 96 DPI the 15 pt
     label is 20 px tall, and it keeps that share of the orb at any scale.
     """
-    return ("Segoe UI", -max(13, round(size * 0.16 * 96 / 72)), "bold")
+    family = "Helvetica Neue" if IS_MAC else "Segoe UI"
+    return (family, -max(13, round(size * 0.16 * 96 / 72)), "bold")
 
 
 class Widget:
     """Small always-on-top orb: dim when idle, bright while you talk to Ultron. Click = open Ultron, drag = move."""
 
-    KEY = "#010203"  # this colour is see-through on Windows (a dark square on Linux)
+    # This colour is see-through on Windows (a dark square on Linux). macOS has a
+    # real transparent background instead, set in __init__.
+    KEY = "#010203"
     ALPHA = {
         "idle": 0.9,
         "follow": 1.0,
@@ -1186,17 +1267,26 @@ class Widget:
         self.app = app
         self.root = tk.Tk()
         self.root.withdraw()
-        dpi = (
-            ctypes.windll.user32.GetDpiForSystem()
-            if IS_WIN
-            else self.root.winfo_fpixels("1i")
-        )
+        if IS_WIN:
+            dpi = ctypes.windll.user32.GetDpiForSystem()
+        elif IS_MAC:  # Tk on macOS works in points and scales to Retina itself
+            dpi = 96
+        else:
+            dpi = self.root.winfo_fpixels("1i")
         self.SIZE = round(96 * dpi / 96)  # same look at any display scale
         self.win = tk.Toplevel(self.root)
         self.win.overrideredirect(True)
         self.win.attributes("-topmost", True, "-alpha", 0.4)
         if IS_WIN:  # Tk has no see-through colour on X11
             self.win.attributes("-transparentcolor", self.KEY)
+        elif IS_MAC:
+            try:
+                self.win.attributes("-transparent", True)
+                self.KEY = "systemTransparent"  # this widget only: the orb floats bare
+            except tk.TclError:  # an old Tk: keep the dark square, like Linux
+                log.warning(
+                    "This Tk has no transparent windows; the orb shows on a square"
+                )
         self.win.configure(bg=self.KEY)
         self.LABEL_H = round(self.SIZE * 0.3)
         self.canvas = tk.Canvas(
@@ -1259,12 +1349,21 @@ class Widget:
         self.menu = tk.Menu(self.win, tearoff=0)
         self.menu.add_command(label="Open Ultron", command=open_hud)
         self.menu.add_command(label="Hide this widget", command=app.toggle_widget)
-        for ev, fn in (
+        popup = lambda e: self.menu.tk_popup(e.x_root, e.y_root)  # noqa: E731
+        events = [
             ("<ButtonPress-1>", self._down),
             ("<B1-Motion>", self._drag),
             ("<ButtonRelease-1>", self._up),
-            ("<Button-3>", lambda e: self.menu.tk_popup(e.x_root, e.y_root)),
-        ):
+            ("<Button-3>", popup),
+        ]
+        if IS_MAC:
+            # The way out when the menu bar icon could not be shown, and macOS's
+            # own right click: button 2 on a mouse, Control-click on a trackpad.
+            self.menu.add_command(
+                label="Quit Ultron", command=lambda: app.quit(app.icon, None)
+            )
+            events += [("<Button-2>", popup), ("<Control-Button-1>", popup)]
+        for ev, fn in events:
             self.canvas.bind(ev, fn)
         self._frame()
 
@@ -1367,6 +1466,46 @@ class Widget:
 
 
 # -- tray app -----------------------------------------------------------------------------------
+
+
+def _mac_notify(text: str) -> None:
+    """macOS: one Notification Centre banner. The text is passed as an argument,
+    never pasted into the script, so a reminder cannot run AppleScript."""
+    subprocess.run(  # nosemgrep -- fixed program and script, text is argv
+        [
+            "/usr/bin/osascript",
+            "-e",
+            "on run argv",
+            "-e",
+            'display notification (item 1 of argv) with title "Ultron"',
+            "-e",
+            "end run",
+            "--",
+            text[:250],
+        ],
+        check=False,
+        timeout=10,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+
+
+class _NoTray:
+    """Stands in for the tray icon when it cannot be shown (macOS: the menu bar
+    icon and the orb share one event loop, and a build of Tk may refuse to). The
+    orb, the voice and the HUD go on; the orb's own menu has Quit."""
+
+    icon = None
+    title = ""
+
+    def notify(self, *_a) -> None:  # noqa: ANN002
+        pass
+
+    def stop(self) -> None:
+        pass
+
+    def run_detached(self) -> None:
+        pass
 
 
 class UltronApp:
@@ -1484,7 +1623,7 @@ class UltronApp:
                     ):  # don't read out stale reminders
                         self.mouth.say(_persona(ev["text"]))
                         if self.icon is not None:
-                            self.icon.notify(ev["text"][:250], "Ultron")
+                            self.notify(ev["text"][:250])
             except Exception:
                 pass
             # the float and Pilot's pill follow quickly
@@ -1613,12 +1752,17 @@ class UltronApp:
         self.mouth.stop()
         stop_services()
         self.done = True
-        icon.stop()
+        if icon is not None:
+            icon.stop()
 
     def notify(self, text: str) -> None:
-        """A Windows notification from the tray icon (best effort)."""
+        """A notification from the tray icon (best effort). macOS: Notification
+        Centre, because the menu bar icon there cannot show one."""
         try:
-            self.icon.notify(text, "Ultron")
+            if IS_MAC:
+                _mac_notify(text)
+            else:
+                self.icon.notify(text, "Ultron")
         except Exception:
             log.debug("Notification failed", exc_info=True)
 
@@ -1653,14 +1797,21 @@ class UltronApp:
         # Linux: open Tk before the tray starts. Tk holds the GIL while it connects to X,
         # and pystray grabs the whole X server for a moment: together they deadlock.
         widget = None if IS_WIN else Widget(self)
-        self.icon = pystray.Icon(
-            "ultron",
-            self._image(self.COLORS["starting"]),
-            "Ultron: starting up",
-            self.menu(),
-        )
+        try:
+            self.icon = pystray.Icon(
+                "ultron",
+                self._image(self.COLORS["starting"]),
+                "Ultron: starting up",
+                self.menu(),
+            )
+            # tray runs in the background; the widget needs the main thread
+            self.icon.run_detached()
+        except Exception:
+            if not IS_MAC:
+                raise
+            log.exception("No menu bar icon; Ultron runs with the orb only")
+            self.icon = _NoTray()
         threading.Thread(target=self._boot, daemon=True, name="ultron-boot").start()
-        self.icon.run_detached()  # tray runs in the background; the widget needs the main thread
         (widget or Widget(self)).run()
         if self.done:
             # Daemon threads still hold native PortAudio/ctranslate2/COM state; Py_FinalizeEx
