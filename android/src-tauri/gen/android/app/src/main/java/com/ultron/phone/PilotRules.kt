@@ -31,12 +31,13 @@ object PilotRules {
     }
 
     private val OPEN = Regex("""^\W*(?:please |can you |could you )?(?:open|launch|start)(?: up)?(?: the| my)? (.+)$""", RegexOption.IGNORE_CASE)
+    private val OPEN_ES = Regex("""^\W*(?:por favor,? |puedes |podr[ií]as )?(?:abre|abrir|lanza|inicia)(?: el| la| mi)? (.+)$""", RegexOption.IGNORE_CASE)
     private val OPEN_HI = Regex("""^\W*(.+?)(?: app)? (?:kholo|khol do|kholiye|open karo|open kar do|खोलो|खोल दो|खोलिए)(.*)$""", RegexOption.IGNORE_CASE)
-    private val NEXT = Regex("""^(?: app)?(?:\W*$|,? (?:and|then|aur|phir|और|फिर) |, )""", RegexOption.IGNORE_CASE)
+    private val NEXT = Regex("""^(?: app)?(?:\W*$|,? (?:and|then|y|luego|despu[eé]s|aur|phir|और|फिर) |, )""", RegexOption.IGNORE_CASE)
 
     /** "Open Instagram and ...": the app of [apps] to open before any AI is asked, or null when it isn't that plain. */
     fun firstApp(request: String, apps: List<String>): String? {
-        val said = OPEN.find(request.trim())?.groupValues?.get(1) ?: OPEN_HI.find(request.trim())?.let { it.groupValues[1] + it.groupValues[2] } ?: return null
+        val said = OPEN.find(request.trim())?.groupValues?.get(1) ?: OPEN_ES.find(request.trim())?.groupValues?.get(1) ?: OPEN_HI.find(request.trim())?.let { it.groupValues[1] + it.groupValues[2] } ?: return null
         return apps.filter { said.startsWith(it, ignoreCase = true) && NEXT.containsMatchIn(said.substring(it.length)) }.maxByOrNull { it.length }
     }
 
@@ -72,7 +73,7 @@ type #N "text"               replace the text in field N
 press back | home | enter | notifications
 scroll down | scroll up      add #N to scroll inside control N; "swipe up" (next video) is scroll down, "swipe down" (video before) is scroll up
 wait MS                      at most 3000
-done "summary"               the request is finished, or can't be done: one short sentence
+done "summary"               the request is finished, or can't be done: one short sentence, in the request's language
 
 Rules: first check the screen: if it already shows what was asked (the app is open, the setting is changed), answer done.
 Only use numbers from the list. After a command that changes the screen, stop: you then get
@@ -165,11 +166,12 @@ press enter"""
         }
     }
 
-    // ponytail: English and Hindi words; a button's own code name (send_button) covers many other languages.
+    // ponytail: English, Hindi and Spanish words; a button's own code name (send_button) covers many other languages.
     private val RISKY = Regex(
         """\b(delete|remove|erase|clear all|format|uninstall|install|update|send|post|publish|submit|reply|share|tweet|forward|buy|pay|purchase|""" +
             """order|checkout|check out|subscribe|unsubscribe|donate|book|transfer|withdraw|deposit|confirm|accept|agree|allow|grant|""" +
-            """approve|call|dial|block|report|reset|sign out|log ?out|turn off|disable|power off|restart)\b|भेज|हटा|मिटा|खरीद|भुगतान|कॉल""",
+            """approve|call|dial|block|report|reset|sign out|log ?out|turn off|disable|power off|restart)\b|भेज|हटा|मिटा|खरीद|भुगतान|कॉल""" +
+            """|\b(?:${Spanish.RISKY})(?!\w)""",
         RegexOption.IGNORE_CASE,
     )
 
@@ -185,11 +187,11 @@ press enter"""
      */
     fun risky(label: String, codeName: String, drafted: Boolean = false): Boolean =
         (label.isBlank() && codeName.isBlank()) || RISKY.containsMatchIn(label.replace(THEIR_POST, "")) || RISKY.containsMatchIn(words(codeName)) || TRIAL.containsMatchIn(label) ||
-            (drafted && Regex("""\bcomment\b""", RegexOption.IGNORE_CASE).containsMatchIn("$label ${words(codeName)}"))
+            (drafted && Regex("""\b(comment|comentar|comenta)\b""", RegexOption.IGNORE_CASE).containsMatchIn("$label ${words(codeName)}"))
 
     /** Enter sends in a chat, but only searches in a search box. */
     fun enterIsSafe(label: String, codeName: String): Boolean =
-        Regex("""\b(search|find|address|url|filter|web address)\b|खोज""", RegexOption.IGNORE_CASE).containsMatchIn("$label ${words(codeName)}")
+        Regex("""\b(search|find|address|url|filter|web address|buscar|busca|b[uú]squeda|filtrar)\b|खोज""", RegexOption.IGNORE_CASE).containsMatchIn("$label ${words(codeName)}")
 
     private fun words(codeName: String) =
         codeName.substringAfterLast('/').replace(Regex("([a-z])([A-Z])"), "$1 $2").replace(Regex("[_.-]"), " ")
@@ -197,7 +199,9 @@ press enter"""
     private val BLOCKED = Regex(
         """bank|wallet|upi\b|\bbhim|paytm|phonepe|paisa|paypal|(^|[._ ])[gs]?pay\b|\bsbi|yono|hdfc|icici|axis\.?mobile|kotak|""" +
             """authenticator|password|1password|bitwarden|lastpass|keepass|dashlane|proton\.?pass|coinbase|binance|metamask|crypto|""" +
-            """zerodha|kite|groww|upstox|robinhood|revolut|venmo|cash ?app|permissioncontroller|packageinstaller""",
+            """zerodha|kite|groww|upstox|robinhood|revolut|venmo|cash ?app|permissioncontroller|packageinstaller|""" +
+            """\bbanc[oa]|bancoestado|santander|\bbci\b|scotia|ita[uú]\b|\bmach\b|tenpo|falabella|ripley|mercado ?pago|khipu|webpay|transbank|""" +
+            """billetera|clave ?[uú]nica|contrase[nñ]as""",
         RegexOption.IGNORE_CASE,
     )
 
@@ -205,7 +209,7 @@ press enter"""
     fun blocked(vararg names: String?): Boolean = names.any { it != null && BLOCKED.containsMatchIn(it) }
 
     private val CARD = Regex("""\b\d(?:[ -]?\d){12,18}\b""")
-    private val SECRET = Regex("""\b(otp|code|pin|passcode|password|cvv|verification)\b|कोड|ओटीपी""", RegexOption.IGNORE_CASE)
+    private val SECRET = Regex("""\b(otp|code|pin|passcode|password|cvv|verification|clave|superclave)\b|contrase[nñ]a|c[oó]digo|verificaci[oó]n|कोड|ओटीपी""", RegexOption.IGNORE_CASE)
 
     /** What the AI may see of a text: no card numbers, no one-time codes. */
     fun redact(text: String): String {

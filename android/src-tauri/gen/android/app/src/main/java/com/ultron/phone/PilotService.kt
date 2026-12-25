@@ -931,6 +931,9 @@ class PilotService : AccessibilityService() {
     }
 
     // -------------------------------------------------------------- the bar
+    /** In the phone's language: the bar stands over other apps, where the window can't translate it. */
+    private fun shown(text: String) = if (java.util.Locale.getDefault().language == "es") Spanish.say(text) else text
+
     @SuppressLint("SetTextI18n")
     private fun show(text: String, buttons: List<String>?, tapped: (String) -> Unit = { if (it == "STOP") halt("You pressed STOP, so I stopped.") else answers.offer(it == "Yes") }) { main.post {
         if (BuildConfig.DEBUG) android.util.Log.d("UltronPilot", "BAR $text")
@@ -955,7 +958,7 @@ class PilotService : AccessibilityService() {
         box.orientation = if (many) LinearLayout.VERTICAL else LinearLayout.HORIZONTAL
         val row = if (many) LinearLayout(this) else box
         box.addView(TextView(this).apply {
-            this.text = "Ultron: $text"
+            this.text = "Ultron: ${shown(text)}"
             setTextColor(Color.WHITE)
             textSize = 14f
             maxLines = 4
@@ -971,7 +974,7 @@ class PilotService : AccessibilityService() {
         }, LinearLayout.LayoutParams(if (many) LinearLayout.LayoutParams.MATCH_PARENT else 0, LinearLayout.LayoutParams.WRAP_CONTENT, if (many) 0f else 1f))
         if (many) box.addView(row, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
         for (b in buttons ?: emptyList()) row.addView(Button(this).apply {
-            this.text = b
+            this.text = shown(b)
             isAllCaps = false
             if (many) setPadding(0, paddingTop, 0, paddingBottom) // five in a row on a narrow phone
             filterTouchesWhenObscured = true
