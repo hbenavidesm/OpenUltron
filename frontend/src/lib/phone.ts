@@ -11,6 +11,7 @@
  * every call stays same-origin, exactly as before.
  */
 import { invoke } from '@tauri-apps/api/core';
+import { order } from '../i18n/orders';
 import { authHeaders, isTauri } from './api';
 import { copyPcKeys, type Paid, type Provider } from './brain';
 import { parseTailnetAddress } from './qr';
@@ -211,7 +212,7 @@ export type Cam = 'back' | 'front' | 'both';
 
 /** "open the front camera", "use both cameras", "flip the camera", "exit vision": which one, or null. */
 export function cameraCommand(said: string, now: Cam): Cam | 'on' | 'off' | null {
-  const s = said
+  const s = (order(said) ?? said)
     .toLowerCase()
     .replace(/[^a-z ]/g, ' ')
     .replace(/\b(ultron|please|the|my|to|mode|now)\b/g, ' ')
@@ -226,7 +227,7 @@ export function cameraCommand(said: string, now: Cam): Cam | 'on' | 'off' | null
 
 /** "switch to humanoid", "can you change to your human form", "back to the orb": which look, or null. */
 export function lookCommand(said: string): 'orb' | 'humanoid' | null {
-  const s = said
+  const s = (order(said) ?? said)
     .toLowerCase()
     .replace(/ऑर्ब|ओर्ब|और्ब|(ऑब|ओब|और|ऑफ)(?= मोड)/g, 'orb')
     .replace(/ह्यू?मै?नॉ?[^ ]*ड|होलोग्राम|इंसान(?= मोड)/g, 'humanoid')
@@ -247,8 +248,8 @@ export function lookCommand(said: string): 'orb' | 'humanoid' | null {
 
 /** The AI answers with this when it understood a wish for another look that lookCommand missed. Now and then it copies our own words from the talk so far: they count too, or it would claim a switch that didn't happen. */
 export const askedLook = (reply: string): 'orb' | 'humanoid' | null => {
-  const m = reply.match(/\[look: ?(orb|humanoid)\]|^\W*(?:back to the (?:red |neural )?(orb)|switching to my (humanoid) form)\b/i);
-  return m ? ((m[1] ?? m[2] ?? m[3]).toLowerCase() as 'orb' | 'humanoid') : null;
+  const m = reply.match(/\[look: ?(orb|humanoid)\]|^\W*(?:back to the (?:red |neural )?(orb)|switching to my (humanoid) form|(?:de )?vuelta al (orbe?)|cambio a mi forma (humanoide?))\b/i);
+  return m ? (/^o/i.test(m[1] ?? m[2] ?? m[3] ?? m[4] ?? m[5]) ? 'orb' : 'humanoid') : null;
 };
 export const LOOK_SAID = { orb: 'Back to the orb.', humanoid: 'Switching to my humanoid form.' };
 

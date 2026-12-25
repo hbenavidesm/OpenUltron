@@ -1,3 +1,4 @@
+import { t } from '@/i18n';
 import { useState, useRef, useCallback, useEffect } from 'react';
 import { Send, Square, Paperclip, Search } from 'lucide-react';
 import { toast } from 'sonner';
@@ -136,7 +137,7 @@ export function InputArea() {
 
   useEffect(() => {
     if (speechError) {
-      toast.error(speechError, { duration: 8000 });
+      toast.error(t(speechError), { duration: 8000 });
     }
   }, [speechError]);
 
@@ -175,7 +176,7 @@ export function InputArea() {
     const content = input.trim();
     if (!content || streamState.isStreaming) return;
     if (!selectedModel) {
-      toast.error('Pick a model first (⌘K)');
+      toast.error(t('Pick a model first (⌘K)'));
       return;
     }
 
@@ -348,7 +349,7 @@ export function InputArea() {
               category: 'chat',
               message: `Deep Research error: ${msg}`,
             });
-            toast.error(msg, { duration: 8000 });
+            toast.error(t(msg), { duration: 8000 });
           } else if (ev.type === 'done') {
             if (ev.usage) {
               usage = {

@@ -1,3 +1,4 @@
+import { t } from '../i18n';
 import { onBackButtonPress } from '@tauri-apps/api/app';
 import '@fontsource-variable/geist';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
@@ -50,7 +51,7 @@ function Lessons({ onRun }: { onRun: (name: string) => void }) {
           <ol>{l.steps.map((s, i) => <li key={i}>{s}</li>)}</ol>
           <div className="ph-give">
             <button onClick={() => onRun(l.name)}><Play size={16} aria-hidden /> Do it</button>
-            <button onClick={() => window.confirm(`Forget “${l.name}”?`) && void unlearn(l.name).then(load)}><Trash2 size={16} aria-hidden /> Forget</button>
+            <button onClick={() => window.confirm(t(`Forget “${l.name}”?`)) && void unlearn(l.name).then(load)}><Trash2 size={16} aria-hidden /> Forget</button>
           </div>
         </details>
       ))}
@@ -157,7 +158,7 @@ export function PhoneHud(p: {
           <button onClick={p.onVision}><Camera size={16} aria-hidden /> Ask about what you see</button>
           <button onClick={p.onPilot}><Crosshair size={16} aria-hidden /> Pilot: I use your phone for you</button>
           <button onClick={() => (p.onDraft(TEACH), document.getElementById('ph-input')?.focus())}><GraduationCap size={16} aria-hidden /> Teach me a task</button>
-          {IDEAS.map((i) => <button key={i} onClick={() => p.onAsk(i)}>{i}</button>)}
+          {IDEAS.map((i) => <button key={i} onClick={() => p.onAsk(t(i))}>{i}</button>)}
         </div>
       )}
 
@@ -195,7 +196,7 @@ export function PhoneHud(p: {
             <div className="ph-body" ref={chatRef} role="tabpanel">
               {p.sheet === 'chat' &&
                 (log.length ? (
-                  log.map((l, i) => <p key={i} className={`ph-msg ph-${l.role}`}>{l.text || '···'}</p>)
+                  log.map((l, i) => <p key={i} className={`ph-msg ph-${l.role}`} translate={l.role === 'system' ? undefined : 'no'}>{l.text || '···'}</p>)
                 ) : (
                   <p className="ph-empty">Your chats with Ultron show up here.</p>
                 ))}

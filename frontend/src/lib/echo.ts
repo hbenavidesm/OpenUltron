@@ -7,7 +7,7 @@
  * Same rule as the server's is_own_echo.
  */
 export function isPastEcho(heard: string, said: string[]): boolean {
-  const words = (s: string) => s.toLowerCase().match(/[a-z0-9']+/g) ?? [];
+  const words = (s: string) => s.toLowerCase().match(/[a-z0-9à-ÿ']+/g) ?? [];
   const h = words(heard);
   const p = words(said.join(' '));
   if (h.length < 4) return false;
@@ -29,15 +29,15 @@ export function isPastEcho(heard: string, said: string[]): boolean {
  * "stop"/"wait" are handled separately. Same rule as the desktop app's is_barge_in.
  */
 export function isBargeIn(heard: string, speaking: string): boolean {
-  const said = speaking.toLowerCase().match(/[a-z0-9']+/g) ?? [];
-  const long = (heard.toLowerCase().match(/[a-z0-9']+/g) ?? []).filter((w) => w.length > 3);
+  const said = speaking.toLowerCase().match(/[a-z0-9à-ÿ']+/g) ?? [];
+  const long = (heard.toLowerCase().match(/[a-z0-9à-ÿ']+/g) ?? []).filter((w) => w.length > 3);
   const mine = long.filter((w) => said.some((r) => r === w || r.startsWith(w.slice(0, 4))));
   return long.length >= 3 && mine.length < 0.3 * long.length;
 }
 
 /** Saying just one of these while Ultron is thinking or speaking stops it. */
 export const STOP_WORDS =
-  /^\s*(ok(ay)?\s+)?((ultron|ultron)\s+)?(stop|wait|hold on|enough|shut up|quiet|ruko|bas|chup)\b[\s.!,]*(ultron|ultron|please)?[\s.!]*$/i;
+  /^\s*(ok(ay)?\s+)?(ultron[\s,]+)?(stop|wait|hold on|enough|shut up|quiet|ruko|bas|chup|para|detente|espera|(ya )?basta|silencio|c[aá]llate|alto|suficiente)\b[\s.!,]*(ultron|please|por favor)?[\s.!]*$/i;
 
 /**
  * Whether live recognition text should cut Ultron off now. Stop words work

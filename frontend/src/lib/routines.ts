@@ -4,6 +4,8 @@
  * Understood here without an AI. The phone can't notice by itself yet that you got home, so "when I
  * get home, …" waits for you to say "I'm home". Only what commands.ts understands can be a step.
  */
+import { inSpanish, t } from '../i18n';
+import { order, plain, routineFrame } from '../i18n/orders';
 import { parseCommand, runCommand } from './commands';
 
 export type Routine = { say: string; steps: string[] };
@@ -47,7 +49,7 @@ export function splitSteps(text: string): string[] | null {
   if (all.length > 40) return null;
   const dead = new Set<number>();
   const from = (i: number): string[] | null => {
-    while (i < all.length && /^(?:and|then|also|,|;)$/i.test(all[i])) i++;
+    while (i < all.length && /^(?:and|then|also|y|e|luego|despu[eé]s|tambi[eé]n|,|;)$/i.test(all[i])) i++;
     if (i >= all.length) return [];
     if (dead.has(i)) return null;
     for (let j = i + 1; j <= Math.min(all.length, i + 24); j++) {
@@ -78,26 +80,34 @@ function define(text: string): { say: string; steps: string[] } | { bad: string 
   const all = rest.split(/\s+/);
   for (let i = 1; i <= Math.min(8, all.length - 1); i++) {
     const phrase = say(all.slice(0, i).join(' ').replace(/^["“]|["”]?[,:;]?["”]?$/g, ''));
-    const steps = phrase && splitSteps(all.slice(i).join(' ').replace(/^(?:to|do|that does)\s+/i, ''));
+    const steps = phrase && splitSteps(all.slice(i).join(' ').replace(/^(?:to|do|that does|haz|que haga)\s+/i, ''));
     if (phrase && steps) return { say: phrase, steps };
   }
   // With commas we can tell which part is no command. Only then: other sentences like this are for the AI.
-  const parts = rest.split(/\s*[,;]\s*(?:and |then )*/).filter(Boolean);
+  const parts = rest.split(/\s*[,;]\s*(?:and |then |y |luego )*/).filter(Boolean);
   const phrase = say(parts[0].replace(/["“”]/g, ''));
-  const wrong = parts.slice(1).flatMap((x) => (splitSteps(x) ? [x] : x.split(/\s+(?:and|then)\s+/)));
+  const wrong = parts.slice(1).flatMap((x) => (splitSteps(x) ? [x] : x.split(/\s+(?:and|then|y|luego)\s+/)));
   if (!phrase || wrong.length < 2 || !wrong.some((x) => splitSteps(x))) return null;
   return { bad: wrong.find((x) => !splitSteps(x)) ?? '' };
 }
 
-const list = (steps: string[]) => (steps.length < 2 ? steps.join() : `${steps.slice(0, -1).join(', ')} and ${steps[steps.length - 1]}`);
+const list = (steps: string[]) => (steps.length < 2 ? steps.join() : `${steps.slice(0, -1).join(', ')} ${inSpanish() ? 'y' : 'and'} ${steps[steps.length - 1]}`);
 const leaves = (step: string) => LEAVES.test(parseCommand(step)?.action ?? '');
 
 /** Makes, runs, lists and deletes routines. What Ultron says, or null when the sentence is something else. */
 export async function routineCommand(said: string, still = () => true): Promise<string | null> {
+  const answer = await routine(said, still);
+  return answer && answer.split(SEP).map(t).join(' ');
+}
+const SEP = '\u0000'; // between the answers of several steps: each is translated on its own
+
+async function routine(spoken: string, still: () => boolean): Promise<string | null> {
+  const meant = order(spoken) ?? '';
+  const said = /\broutines?\b/.test(meant) ? meant : routineFrame(spoken) !== plain(spoken) ? routineFrame(spoken) : spoken;
   const text = clean(said), items = load();
   const same = (phrase: string) => items.find((r) => key(r.say) === key(phrase));
 
-  const run = same(text);
+  const run = same(text) ?? same(plain(spoken));
   if (run) {
     const answers: string[] = [];
     for (const step of run.steps) {
@@ -105,7 +115,7 @@ export async function routineCommand(said: string, still = () => true): Promise<
       const command = parseCommand(step);
       answers.push((command && (await runCommand(command))) || `I couldn’t do this: ${step}.`);
     }
-    return answers.join(' ');
+    return answers.join(SEP);
   }
 
   if (/^(?:(?:what(?:'s| are)|list|show(?: me)?|read) )?(?:all )?my routines$/i.test(text) || /^what routines (?:do i have|are there)$/i.test(text))

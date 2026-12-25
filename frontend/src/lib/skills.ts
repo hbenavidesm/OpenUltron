@@ -3,6 +3,8 @@
  * The facts are looked up first and handed to the AI with your question, so any AI can use them, Gemma too.
  */
 import { invoke } from '@tauri-apps/api/core';
+import { inSpanish, t } from '../i18n';
+import { order, plain as plainSpanish } from '../i18n/orders';
 
 // ------------------------------------------------------------------- remember
 const MEMORY = 'ultron.phone.memory';
@@ -17,10 +19,15 @@ const load = (): string[] => {
 const save = (items: string[]) => localStorage.setItem(MEMORY, JSON.stringify(items.slice(-50)));
 const words = (s: string): string[] => s.toLowerCase().match(/[\p{L}\p{M}\p{N}]+/gu) ?? [];
 // What Ultron remembers goes to your AI with each question, so these never get in.
-const SECRET = /\b(passwords?|passcode|pin|otp|cvv|card number)\b|पासवर्ड|पिन|(?:\d[ -]?){12,}/iu;
+const SECRET = /\b(passwords?|passcode|pin|otp|cvv|card number|clave|n[uú]mero de (?:la )?tarjeta)\b|contrase[ñn]a|पासवर्ड|पिन|(?:\d[ -]?){12,}/iu;
 
 /** "Remember that …", "what do you remember", "forget …": done here, no AI. Null when it is something else. */
 export function memoryCommand(said: string): string | null {
+  const answer = remembered(order(said) ?? said.replace(/^\W*(?:olvida|borra)(?: que| lo de| de)? /i, 'forget '));
+  return answer && t(answer);
+}
+
+function remembered(said: string): string | null {
   const text = said.trim().replace(/^(?:(?:hey|ok|okay)\s+)?(?:ultron[\s,.!]+)?(?:please\s+)?/i, '').replace(/[\s.!?]+$/, '');
   const items = load();
   let m = text.match(/^remember (?:that |this:? )?(.{3,200})$/i);
@@ -39,7 +46,7 @@ export function memoryCommand(said: string): string | null {
     return items.length ? `That would delete ${items.length === 1 ? 'the one thing' : `all ${items.length} things`} I remember. To do it, say: delete all my memories.` : 'There is nothing to forget.';
   m = text.match(/^forget (?:that |about |what i said about )?(.{3,100})$/i);
   if (m && !/^(?:it|this|that)$/i.test(m[1])) {
-    const want = words(m[1]).filter((w) => !/^(?:where|when|what|who|how|i|my|the|a|an|is|are|was|that|about|of|for)$/.test(w));
+    const want = words(m[1]).filter((w) => !/^(?:where|when|what|who|how|i|my|the|a|an|is|are|was|that|about|of|for|que|el|la|los|las|mi|mis|de|es|un|una)$/.test(w));
     if (!want.length) return null;
     const hits = items.filter((x) => want.every((w) => words(x).includes(w)));
     if (!hits.length) return null;
@@ -69,6 +76,26 @@ export type Want = { kind: 'weather' | 'news' | 'web'; query: string };
 
 /** What has to be looked up for this question, or null when the AI can answer from what it knows. */
 export function wants(said: string): Want | null {
+  return wantsSpanish(plainSpanish(said)) ?? wantsEnglish(said);
+}
+
+function wantsSpanish(text: string): Want | null {
+  if (/\b(?:clima|pron[oó]stico|qu[eé] tiempo (?:hace|har[aá])|temperatura|va a llover|llover[aá]|est[aá] lloviendo)(?![\p{L}])/iu.test(text)) {
+    const place = text.match(/ (?:en|para|de) (?!(?:la |el )?(?:ma[ñn]ana|tarde|noche|fin de semana|hoy|pr[oó]xim[oa])(?![\p{L}]))([\p{L} .'-]{2,50}?)(?= (?:hoy|ma[ñn]ana|esta|este|ahora|el|para)(?![\p{L}])|$)/iu);
+    return { kind: 'weather', query: place ? place[1].trim() : '' };
+  }
+  let m = text.match(/\b(?:noticias|titulares)\b(?: (?:sobre|de|del|en) (.{2,80}))?/iu);
+  if (m) return { kind: 'news', query: (m[1] ?? '').replace(/^(?:hoy|el d[ií]a|la ma[ñn]ana|[uú]ltima hora|mundo)$/iu, '') };
+  m = text.match(/^(?:busca|averigua|googlea|investiga)(?: en (?:internet|la web|google|l[ií]nea))?(?: sobre)? (?!(?:mi|mis|en)\b)(.{2,150}?)(?: y (?:dime|cu[eé]ntame).*)?$/iu);
+  if (m) return { kind: 'web', query: m[1] };
+  // The user's own matters, a client's or a server's never go to a search engine by themselves.
+  if (/(?<![\p{L}])(?:mis?|m[ií][oa]s?|tus?|t[uú]|clientes?|servidor(?:es)?|odoo)(?![\p{L}])/iu.test(text)) return null;
+  if (words(text).length >= 3 && /(?<![\p{L}])(?:[uú]ltim[oa]s?|actual(?:mente)?|ahora mismo|hoy|precio|cu[aá]nto (?:cuesta|vale|est[aá])|qui[eé]n gan[oó]|resultado|marcador|fecha de (?:estreno|lanzamiento)|tipo de cambio|d[oó]lar)(?![\p{L}])/iu.test(text))
+    return { kind: 'web', query: text };
+  return null;
+}
+
+function wantsEnglish(said: string): Want | null {
   const text = said.trim().replace(/^(?:(?:hey|ok|okay)\s+)?(?:ultron[\s,.!]+)?(?:(?:please|can you|could you)\s+)*/i, '').replace(/[\s.!?]+$/, '');
   if (/\b(?:weather|forecast|temperature outside)\b|\b(?:will it|is it going to|is it) rain(?:ing)?\b|मौसम/iu.test(text)) {
     const place = text.match(/\b(?:in|for|at) (?!(?:the )?(?:morning|evening|afternoon|weekend|next|today|tomorrow|tonight)\b)([\p{L}\p{M} .'-]{2,50}?)(?= (?:today|tomorrow|tonight|now|right now|this|next|on)\b|$)/iu);
@@ -115,7 +142,7 @@ async function weather(place: string, signal: AbortSignal): Promise<string> {
   const city = place || localStorage.getItem(CITY) || '';
   if (!city) return ASK_CITY;
   const get = async (url: string) => (await fetch(url, { signal })).json();
-  const at = (await get(`https://geocoding-api.open-meteo.com/v1/search?count=1&language=en&name=${encodeURIComponent(city)}`)).results?.[0];
+  const at = (await get(`https://geocoding-api.open-meteo.com/v1/search?count=1&language=${inSpanish() ? 'es' : 'en'}&name=${encodeURIComponent(city)}`)).results?.[0];
   if (!at) return `No place called "${city}" was found. Ask which city is meant.`;
   const w = await get(
     `https://api.open-meteo.com/v1/forecast?latitude=${at.latitude}&longitude=${at.longitude}&current=temperature_2m,apparent_temperature,relative_humidity_2m,weather_code,wind_speed_10m&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code&timezone=auto&forecast_days=3`,
@@ -134,7 +161,7 @@ async function web(query: string, signal: AbortSignal): Promise<string[]> {
   const found = readResults(await lookup('web', query).catch(() => ''));
   if (found.length) return found;
   // DuckDuckGo sometimes wants a human: Wikipedia never does.
-  const j = await (await fetch(`https://en.wikipedia.org/w/api.php?action=query&list=search&srlimit=4&format=json&origin=*&srsearch=${encodeURIComponent(query)}`, { signal })).json();
+  const j = await (await fetch(`https://${inSpanish() ? 'es' : 'en'}.wikipedia.org/w/api.php?action=query&list=search&srlimit=4&format=json&origin=*&srsearch=${encodeURIComponent(query)}`, { signal })).json();
   return (j.query?.search ?? []).map((s: { title: string; snippet: string }) => `${s.title} (wikipedia.org): ${plain(s.snippet)}`);
 }
 

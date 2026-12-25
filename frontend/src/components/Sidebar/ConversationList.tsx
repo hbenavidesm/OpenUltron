@@ -70,6 +70,7 @@ export function ConversationList({ searchQuery }: Props) {
             >
               <div
                 className="text-sm truncate"
+                translate="no"
                 style={{
                   color: isActive ? 'var(--color-text)' : 'var(--color-text-secondary)',
                   fontWeight: isActive ? 500 : 400,

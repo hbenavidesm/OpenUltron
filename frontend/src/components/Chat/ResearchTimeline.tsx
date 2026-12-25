@@ -1,3 +1,4 @@
+import { dateLocale } from '@/i18n';
 import { useEffect, useRef, useState } from 'react';
 import { ChevronDown, ChevronUp } from 'lucide-react';
 import type { ResearchSearchTrace, TimeRange } from '../../types';
@@ -8,7 +9,7 @@ interface Props {
   hasContent: boolean;
 }
 
-const SHORT_DATE = new Intl.DateTimeFormat('en-US', {
+const SHORT_DATE = new Intl.DateTimeFormat(dateLocale('en-US'), {
   month: 'short',
   day: 'numeric',
 });

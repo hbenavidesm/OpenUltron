@@ -1,7 +1,7 @@
 import fs from 'fs';
 import os from 'os';
 import path from 'path';
-import { defineConfig } from 'vite';
+import { defineConfig, type Plugin } from 'vite';
 import react from '@vitejs/plugin-react';
 import tailwindcss from '@tailwindcss/vite';
 import { VitePWA } from 'vite-plugin-pwa';
@@ -42,7 +42,19 @@ const omniTarget = (process.env.OMNIROUTE_URL || 'http://127.0.0.1:20128')
   .replace(/\/+$/, '');
 const omniKey = (process.env.OMNIROUTE_API_KEY || '').trim();
 
+// The React plugin has the JSX runtime pre-bundled into node_modules/.vite. Ours carries the texts of
+// src/i18n: from that cache the window would keep the old ones after an update. Served from source.
+const freshTexts: Plugin = {
+  name: 'ultron-fresh-texts',
+  configResolved(config) {
+    for (const deps of [config.optimizeDeps, ...Object.values(config.environments).map((e) => e.optimizeDeps)]) {
+      if (deps?.include) deps.include = deps.include.filter((id) => !id.startsWith('@/i18n'));
+    }
+  },
+};
+
 export default defineConfig({
+  optimizeDeps: { include: ['react/jsx-runtime', 'react/jsx-dev-runtime'] },
   define: {
     'import.meta.env.VITE_ULTRON_CLOUD_MODEL': JSON.stringify(
       process.env.ULTRON_CLOUD_MODEL || process.env.OMNIROUTE_MODEL || 'ultron-free',
@@ -54,7 +66,9 @@ export default defineConfig({
     },
   },
   plugins: [
-    react(),
+    // Texts reach the screen in the chosen language: src/i18n.
+    react({ jsxImportSource: '@/i18n' }),
+    freshTexts,
     tailwindcss(),
     VitePWA({
       registerType: 'autoUpdate',

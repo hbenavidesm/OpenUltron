@@ -36,6 +36,11 @@ const LANGS: Record<Settings['lang'], string> = {
   'en-IN': 'English (India)',
   'en-GB': 'English (UK)',
   'en-US': 'English (US)',
+  'es-CL': 'Español (Chile)',
+  'es-MX': 'Español (México)',
+  'es-AR': 'Español (Argentina)',
+  'es-CO': 'Español (Colombia)',
+  'es-US': 'Español (Latinoamérica)',
   'hi-IN': 'Hindi',
   'pt-BR': 'Português (Brasil)',
 };
@@ -46,7 +51,7 @@ const LOOKS: [LookId, string, string][] = [
   ['humanoid', 'Humanoid', 'The hologram, full screen'],
 ];
 const lookOf = (s: Settings): LookId => (s.look === 'humanoid' ? 'humanoid' : s.orb);
-const HELP: [title: string, text: string, say?: string][] = [
+export const HELP: [title: string, text: string, say?: string][] = [
   ['Talk to it', 'Tap the orb and speak, or type below.', 'What’s the weather in Pune?'],
   ['Quick commands', 'Alarms, timers, music, volume, calls and opening apps work at once, without an AI key.', 'Set a timer for 10 minutes'],
   ['Show it something', 'Tap the camera, point it at a menu, a plant or a page, and ask.', 'Translate this'],
@@ -173,8 +178,8 @@ export function PhoneSettings(p: Props) {
               <label>
                 Voice
                 <select value={s.browserVoice} onChange={(e) => update({ browserVoice: e.target.value })}>
-                  <option value="">Auto (best British voice)</option>
-                  {p.phoneVoices.filter((v) => /^en/i.test(v.lang)).map((v) => <option key={v.name} value={v.name}>{v.name} · {v.lang}</option>)}
+                  <option value="">{/^es/.test(s.lang) ? 'Auto (best Spanish voice)' : 'Auto (best British voice)'}</option>
+                  {p.phoneVoices.filter((v) => (/^es/.test(s.lang) ? /^es/i : /^en/i).test(v.lang)).map((v) => <option key={v.name} value={v.name}>{v.name} · {v.lang}</option>)}
                 </select>
               </label>
             ) : (

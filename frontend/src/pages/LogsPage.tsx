@@ -1,3 +1,4 @@
+import { dateLocale } from '@/i18n';
 import { useRef, useEffect } from 'react';
 import { Copy, Trash2 } from 'lucide-react';
 import { useAppStore } from '../lib/store';
@@ -10,7 +11,7 @@ const LEVEL_COLORS: Record<string, string> = {
 
 function formatTime(ts: number): string {
   const d = new Date(ts);
-  return d.toLocaleTimeString('en-US', { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
+  return d.toLocaleTimeString(dateLocale('en-US'), { hour12: false, hour: '2-digit', minute: '2-digit', second: '2-digit' });
 }
 
 export function LogsPage() {

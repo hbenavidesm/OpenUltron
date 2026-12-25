@@ -4,6 +4,8 @@
  * Adapted from Vikas Kashyap's Ultron phone app (mobile/src/phone/commands.ts). CommandPlugin.kt does them.
  */
 import { invoke } from '@tauri-apps/api/core';
+import { t } from '../i18n';
+import { order } from '../i18n/orders';
 
 export type Command = { action: string; text?: string; number?: number; hour?: number; minute?: number };
 
@@ -106,6 +108,8 @@ const ELSEWHERE = /\s+(on|in) (my |the )?(mac(book)?|pc|computer|laptop|desktop)
 
 /** The command *said* is, or null when it is for the AI. *linked*: the PC does these, unless you say "on my phone". */
 export function parseCommand(said: string, linked = false, now = new Date()): Command | null {
+  const english = order(said); // "sube el volumen"
+  if (english) return parseCommand(english, linked, now);
   const words = said.trim().replace(FILLER, '');
   if (ELSEWHERE.test(words) || (linked && !ON_PHONE.test(words))) return null;
   const text = words.replace(ON_PHONE, '').trim();
@@ -119,5 +123,5 @@ export function parseCommand(said: string, linked = false, now = new Date()): Co
 
 /** Does it. What Ultron says, or null when the phone can't (no such app): then the AI gets the sentence. */
 export const runCommand = (c: Command): Promise<string | null> =>
-  c.action === 'toofar' ? Promise.resolve('I can set reminders up to 24 hours ahead for now.') :
-  invoke<{ said?: string }>('plugin:ultroncommand|run', c).then((r) => r.said || null, () => null);
+  c.action === 'toofar' ? Promise.resolve(t('I can set reminders up to 24 hours ahead for now.')) :
+  invoke<{ said?: string }>('plugin:ultroncommand|run', c).then((r) => (r.said ? t(r.said) : null), () => null);

@@ -1,5 +1,7 @@
 /** Tasks you teach Ultron on the phone: you do it once, PilotService.kt does it again. No AI is involved. */
 import { invoke } from '@tauri-apps/api/core';
+import { t } from '../i18n';
+import { order, plain as plainSpanish } from '../i18n/orders';
 import { errorText } from './brain';
 
 export type Lesson = { name: string; steps: string[] };
@@ -19,21 +21,24 @@ const LIST = /^(?:what (?:have i taught you|tasks (?:do you know|have i taught y
 
 /** What *said* asks of the taught tasks, or null when it is about something else. */
 export function parseTask(said: string, known: string[]): Task | null {
-  const text = plain(said);
+  const text = plain(/^(?:teach you|list my tasks)/.exec(order(said) ?? '') ? order(said)! : said);
   if (LIST.test(text)) return { do: 'list' };
   const teach = !SHOW.test(text) && !/\bmy voice\b/i.test(text) && text.match(TEACH);
   if (teach) return { do: 'learn', name: teach[1].trim() };
   const find = (s: string) => known.find((n) => key(n) === key(s));
   const forget = text.match(/^forget (?:how to |the task )?(.+)$/i);
-  const gone = forget && find(forget[1]);
+  const own = plainSpanish(said).match(/^(?:olvida|borra)(?: c[oó]mo| la tarea| a)? (.+)$/iu);
+  const gone = (forget && find(forget[1])) ?? (own && find(own[1]));
   if (gone) return { do: 'unlearn', name: gone };
   // Its own words, or "do …". Never something similar: the wrong task could send the wrong thing.
-  const name = find(text) ?? find(text.replace(/^(?:do|run|start|repeat)(?: the task)? /i, ''));
+  const name = find(text) ?? find(text.replace(/^(?:do|run|start|repeat)(?: the task)? /i, '')) ?? find(plainSpanish(said).replace(/^(?:haz|ejecuta|repite)(?: la tarea)? /iu, ''));
   return name ? { do: 'replay', name } : null;
 }
 
 /** Does it; resolves to what Ultron says. */
-export async function runTask(task: Task, known: Lesson[], signal: AbortSignal): Promise<string> {
+export const runTask = async (task: Task, known: Lesson[], signal: AbortSignal): Promise<string> => t(await perform(task, known, signal));
+
+async function perform(task: Task, known: Lesson[], signal: AbortSignal): Promise<string> {
   if (task.do === 'list')
     return known.length ? `You taught me: ${known.map((l) => l.name).join(', ')}.` : 'Nothing yet. Say “Let me teach you to…” and do it once, I’ll watch.';
   if (task.do === 'unlearn') {

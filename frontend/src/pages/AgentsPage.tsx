@@ -1,3 +1,4 @@
+import { t } from '@/i18n';
 import { useEffect, useState, useCallback, useRef } from 'react';
 import ReactMarkdown from 'react-markdown';
 import remarkGfm from 'remark-gfm';
@@ -728,7 +729,7 @@ function LaunchWizard({
   }
 
   async function handleLaunch() {
-    if (!wizard.name.trim()) { toast.error('Name is required'); return; }
+    if (!wizard.name.trim()) { toast.error(t('Name is required')); return; }
     setLaunching(true);
     try {
       const { type: apiScheduleType, value: apiScheduleValue } = normalizeAgentSchedule(
@@ -758,10 +759,10 @@ function LaunchWizard({
         template_id: wizard.templateId || undefined,
         config,
       });
-      toast.success(`Agent "${wizard.name}" created`);
+      toast.success(t(`Agent "${wizard.name}" created`));
       onLaunched();
     } catch (err: any) {
-      toast.error(err.message || 'Failed to create agent');
+      toast.error(t(err.message || 'Failed to create agent'));
     } finally {
       setLaunching(false);
     }
@@ -1450,7 +1451,7 @@ function AgentConfigGrid({ agent, onAgentUpdated }: { agent: ManagedAgent; onAge
       const newConfig = { ...(agent.config || {}), model: newModel };
       await updateManagedAgent(agent.id, { config: newConfig });
       onAgentUpdated();
-      toast.success(`Model changed to ${newModel}`);
+      toast.success(t(`Model changed to ${newModel}`));
     } catch { /* ignore */ }
     setEditingModel(false);
     setChangingModel(false);
@@ -3480,8 +3481,8 @@ export function AgentsPage() {
     try {
       await runManagedAgent(id);
     } catch (err: any) {
-      toast.error('Failed to start agent', {
-        description: err.message || 'Unknown error',
+      toast.error(t('Failed to start agent'), {
+        description: t(err.message || 'Unknown error'),
       });
       await refresh();
       return;
@@ -3491,8 +3492,8 @@ export function AgentsPage() {
       try {
         const agent = await fetchManagedAgent(id);
         if (agent.status === 'error') {
-          toast.error(`Agent "${agent.name}" failed`, {
-            description: agent.summary_memory?.replace(/^ERROR: /, '') || 'Unknown error',
+          toast.error(t(`Agent "${agent.name}" failed`), {
+            description: t(agent.summary_memory?.replace(/^ERROR: /, '') || 'Unknown error'),
           });
           useAppStore.getState().addLogEntry({
             timestamp: Date.now(), level: 'error', category: 'model',
@@ -3508,14 +3509,14 @@ export function AgentsPage() {
     try {
       const result = await recoverManagedAgent(id);
       if (result.checkpoint) {
-        toast.success('Agent recovered from checkpoint');
+        toast.success(t('Agent recovered from checkpoint'));
       } else {
-        toast.success('Agent reset to idle (no checkpoint available)');
+        toast.success(t('Agent reset to idle (no checkpoint available)'));
       }
       setDetailTab('overview');
     } catch (err: any) {
-      toast.error('Recovery failed', {
-        description: err.message || 'Unknown error',
+      toast.error(t('Recovery failed'), {
+        description: t(err.message || 'Unknown error'),
       });
     }
     await refresh();
@@ -3529,8 +3530,8 @@ export function AgentsPage() {
         for (const agent of agents) {
           const prev = prevStatuses.current[agent.id];
           if (prev && prev !== 'error' && agent.status === 'error') {
-            toast.error(`Agent "${agent.name}" failed`, {
-              description: agent.summary_memory?.replace(/^ERROR: /, '') || 'Unknown error',
+            toast.error(t(`Agent "${agent.name}" failed`), {
+              description: t(agent.summary_memory?.replace(/^ERROR: /, '') || 'Unknown error'),
             });
           }
           prevStatuses.current[agent.id] = agent.status;
@@ -3647,7 +3648,7 @@ export function AgentsPage() {
             )}
             <button
               onClick={async () => {
-                if (window.confirm(`Delete ${selectedAgent.name}? This cannot be undone.`)) {
+                if (window.confirm(t(`Delete ${selectedAgent.name}? This cannot be undone.`))) {
                   await deleteManagedAgent(selectedAgent.id);
                   setSelectedAgentId(null);
                   await refresh();

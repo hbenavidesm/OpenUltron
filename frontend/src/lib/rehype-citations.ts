@@ -1,3 +1,4 @@
+import { dateLocale } from '../i18n';
 import type { ResearchSource } from '../types';
 
 interface HastNode {
@@ -20,7 +21,7 @@ const SKIP_TAGS = new Set(['code', 'pre', 'script', 'style']);
 const CITATION_RE =
   /\[(\s*\d+(?:\s*,\s*\d+)*\s*)\](\s+(?=[.,;:!?]))?/g;
 
-const TOOLTIP_DATE = new Intl.DateTimeFormat('en-US', {
+const TOOLTIP_DATE = new Intl.DateTimeFormat(dateLocale('en-US'), {
   month: 'short',
   day: 'numeric',
   year: 'numeric',

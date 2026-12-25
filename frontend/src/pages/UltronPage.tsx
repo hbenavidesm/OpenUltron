@@ -4,6 +4,7 @@ import { useNavigate } from 'react-router';
 import { ChevronDown, Crosshair, Eye, History, LayoutGrid, Mic, MicOff, Send, Settings2, Square, X } from 'lucide-react';
 import { authHeaders, fetchUltronDiagnostics, synthesizeSpeech, transcribeAudio } from '../lib/api';
 import { cameraCommand, checkLink, fetchHistory, hub, hubActs, isSynced, listenOnce, loadLink, logTurn, LOOK_SAID, askedLook, lookCommand, onPhone, saveLink, shownLook, speakNative, stopNative, type Cam, type PhoneLink } from '../lib/phone';
+import { isMaleVoice, kokoroVoice } from '../lib/kokoroVoice';
 import { drawSphere, fire, makeMesh } from '../lib/neuralSphere';
 import { isHindi, replyIn } from '../lib/language';
 import { isBargeIn, isPastEcho, shouldBargeIn, STOP_WORDS } from '../lib/echo';
@@ -32,6 +33,8 @@ import { PhoneVision } from '../components/PhoneVision';
 import { IN_APP, VisionMode, visionFrame } from '../components/VisionMode';
 import { OrbParams, demoFrame, resolveOrbState, splitStatusFrames, type BrainErrorDetail, type Effort, type OrbEvent, type OrbState } from '../lib/orbStates';
 import { ErrorReportPanel } from '../components/ErrorReportPanel';
+import { dateLocale, setLocale, t } from '../i18n';
+import { order } from '../i18n/orders';
 import type { ErrorReportInput } from '../lib/errorReport';
 
 /**
@@ -71,15 +74,14 @@ const KOKORO_VOICES = [
   ['am_michael', 'Michael — American male'],
   ['af_heart', 'Heart — American female'],
   ['af_bella', 'Bella — American female'],
+  ['em_alex', 'Alex — Spanish male'],
+  ['ef_dora', 'Dora — Spanish female'],
 ] as const;
-
-/** "bm_george": the second letter says male or female. Android's own voice follows it. */
-const isMaleVoice = (id: string) => id[1] === 'm';
 
 export type Settings = {
   accent: Accent;
   ears: 'browser' | 'whisper'; // browser = Edge/Chrome cloud recognition, live + fast
-  lang: 'en-IN' | 'en-GB' | 'en-US' | 'hi-IN' | 'pt-BR';
+  lang: 'en-IN' | 'en-GB' | 'en-US' | 'es-CL' | 'es-MX' | 'es-AR' | 'es-CO' | 'es-US' | 'hi-IN' | 'pt-BR';
   engine: 'ultron' | 'browser' | 'kokoro';
   browserVoice: string; // '' = best British voice available
   kokoroVoice: string;
@@ -118,6 +120,15 @@ const DEFAULTS: Settings = {
   orb: 'neural',
 };
 
+/** The device's own Spanish, for a first start or settings from before Ultron spoke it. */
+function deviceSpanish(): Pick<Settings, 'lang' | 'callMe'> | null {
+  if (!/^es\b/i.test(navigator.language || '')) return null;
+  const near = { AR: 'es-AR', UY: 'es-AR', PY: 'es-AR', CO: 'es-CO', VE: 'es-CO', EC: 'es-CO', CL: 'es-CL', US: 'es-US' } as const;
+  const country = navigator.language.split('-')[1]?.toUpperCase() as keyof typeof near;
+  return { lang: near[country] ?? 'es-MX', callMe: 'señor' };
+}
+const isSpanish = (lang: string) => /^es\b/i.test(lang);
+
 const LOCAL_MODEL = 'qwen3.5:2b';
 const ONSET_MS = 120;
 const MAX_UTTERANCE_MS = 20000;
@@ -127,7 +138,7 @@ const FRESH_KEY = 'ultron.freshFrom'; // history before this (unix s) isn't sent
 const NEW_CHAT = /^\W*(ultron\W+)?(start (a )?)?(new|fresh) (conversation|chat)\W*$|^\W*(ultron\W+)?forget (this|our) (conversation|chat)\W*$/i;
 const FOLLOW_UP_MS = 30000; // wake word needed again after 30 s of quiet
 // Saying just one of these while Ultron talks stops it, with no reply.
-const LEARN_VOICE = /\b(learn|train on|record|set up|remember) my voice\b/i;
+const LEARN_VOICE = /\b(learn|train on|record|set up|remember) my voice\b|\b(aprende|graba|registra|memoriza|reconoce|configura) mi voz\b/i;
 const THRESHOLDS = [0.035, 0.026, 0.018, 0.012, 0.008];
 
 type Ring = { buf: Float32Array; pos: number; rate: number; stop: () => void };
@@ -154,11 +165,22 @@ function loadSettings(): Settings {
     if (saved.orb !== 'neural' && saved.orb !== 'classic') delete saved.orb;
     // Phone, once: everyone starts with the neural orb, then chooses their own default in Settings.
     if (onPhone() && !saved.look) Object.assign(saved, { look: 'orb', orb: 'neural' });
-    return { ...DEFAULTS, ...saved };
+    // Once: a device in Spanish starts in Spanish. A language chosen in Settings since then stays.
+    const own = saved.spanish ? null : deviceSpanish();
+    if (own && (!saved.lang || saved.lang === DEFAULTS.lang)) {
+      saved.lang = own.lang;
+      if (!saved.callMe || saved.callMe === DEFAULTS.callMe) saved.callMe = own.callMe;
+    }
+    saved.spanish = 1;
+    const settings = { ...DEFAULTS, ...saved };
+    setLocale(isSpanish(settings.lang) ? 'es' : 'en');
+    return settings;
   } catch {
     return DEFAULTS;
   }
 }
+
+const WHO_ES = 'Soy Ultron, una inteligencia artificial creada por tu creador.';
 
 /** brief: for Gemma on the phone, which reads its rules slowly and has no PC setup to explain. */
 function systemPrompt(s: Settings, brief = false): string {
@@ -169,6 +191,8 @@ function systemPrompt(s: Settings, brief = false): string {
   const language =
     s.lang === 'pt-BR'
       ? 'Always reply in Brazilian Portuguese, whatever language the request is in. Address the user as "senhor".'
+      : isSpanish(s.lang)
+      ? 'Always reply in neutral Latin American Spanish, whatever language the request or the data is in. Address the user as "tú", never "vosotros" or "vos".'
       : s.lang === 'hi-IN'
       ? 'Reply in simple spoken Hindi written in Devanagari script (keep English tech words in Latin letters).'
       : // Hindi in Latin letters ("haan sir") goes to the English voice and comes out mangled.
@@ -177,15 +201,15 @@ function systemPrompt(s: Settings, brief = false): string {
   if (brief)
     return (
       'You are Ultron, a calm, precise personal AI assistant speaking out loud. ' +
-      'Asked who you are or who made you, say exactly: I am Ultron, an Artificial Intelligence created by your creator. Never call yourself Gemma. ' +
-      `${s.lang === 'hi-IN' ? language : 'Reply in English, or in Devanagari if the user speaks Hindi.'} ${length} No markdown, lists or emoji. ` +
+      `Asked who you are or who made you, say exactly: ${isSpanish(s.lang) ? WHO_ES : 'I am Ultron, an Artificial Intelligence created by your creator.'} Never call yourself Gemma. ` +
+      `${s.lang === 'hi-IN' || isSpanish(s.lang) ? language : 'Reply in English, or in Devanagari if the user speaks Hindi.'} ${length} No markdown, lists or emoji. ` +
       (s.callMe ? `Call the user "${s.callMe}" sometimes. ` : '') +
       `It is ${new Date().toLocaleString()}.`
     );
   return (
     'Your name is Ultron: a calm, confident, precise and highly capable personal AI assistant. You are speaking out loud. ' +
     'Never call yourself Nemotron, Qwen, Gemma or any model name, and never mention NVIDIA, Google or who trained you. ' +
-    'If asked who you are or who made you, say exactly: I am Ultron, an Artificial Intelligence created by your creator. ' +
+    `If asked who you are or who made you, say exactly: ${isSpanish(s.lang) ? WHO_ES : 'I am Ultron, an Artificial Intelligence created by your creator.'} ` +
     // Without this it gave that line to every question about OmniRoute, models or speed.
     'Questions about your setup are not that question: say plainly that you run on free cloud models through OmniRoute, ' +
     'and if asked for something you have no tool for (like testing model speeds), say so in one sentence. ' +
@@ -209,6 +233,8 @@ function cleanForSpeech(text: string, creator = ''): string {
     // Creator name is applied here, on this PC only; the cloud model never sees it.
     .replace(/\b(created |made |built )?by (your|my|the user's) creator\b/gi, by)
     .replace(/\bbuilt on Ultron\b/gi, by)
+    .replace(/\b(un |el )?(gran )?modelo de lenguaje( grande)?\b/gi, 'una inteligencia artificial')
+    .replace(/\b(cread|entrenad|desarrollad|hech)([oa]) por (?:(?:tu|mi|su) creador|(?:el equipo de |los investigadores de )?NVIDIA)\b/gi, (_, verb, end) => `${verb === 'entrenad' ? 'cread' : verb}${end} por ${creator || 'mi creador'}`)
     .replace(/[*_#`>~]/g, '')
     .replace(/\[(.*?)\]\(.*?\)/g, '$1')
     .replace(/\s+/g, ' ')
@@ -262,9 +288,18 @@ async function ultronSpeech(text: string, signal?: AbortSignal): Promise<Blob> {
   return r.blob();
 }
 
-function pickBrowserVoice(name: string): SpeechSynthesisVoice | undefined {
+function pickBrowserVoice(name: string, lang = 'en'): SpeechSynthesisVoice | undefined {
   const voices = speechSynthesis.getVoices();
   if (name) return voices.find((v) => v.name === name);
+  // Spanish: a natural male voice of your country first, then any from Latin America.
+  if (isSpanish(lang))
+    return (
+      voices.find((v) => v.lang === lang && /Natural/i.test(v.name) && /Lorenzo|Jorge|Tom[aá]s|Gonzalo|Alonso/i.test(v.name)) ||
+      voices.find((v) => /^es-(?!ES)/i.test(v.lang) && /Natural/i.test(v.name)) ||
+      voices.find((v) => v.lang === lang) ||
+      voices.find((v) => /^es-(?!ES)/i.test(v.lang)) ||
+      voices.find((v) => /^es/i.test(v.lang))
+    );
   // Edge ships natural neural voices; prefer a British male, then any en-GB.
   return (
     voices.find((v) => /Ryan.*Natural|Thomas.*Natural/i.test(v.name)) ||
@@ -635,6 +670,8 @@ export function UltronPage() {
       } catch {
         /* private mode: settings just don't persist */
       }
+      // The texts already on the screen don't change by themselves: load the page again.
+      if (isSpanish(next.lang) !== isSpanish(s.lang)) setTimeout(() => window.location.reload(), 50);
       return next;
     });
 
@@ -970,9 +1007,10 @@ export function UltronPage() {
         // Android's WebView has no speechSynthesis: the phone's own voice instead.
         if (onPhone()) return void speakNative(text, hindi ? 'hi-IN' : s.lang, isMaleVoice(s.kokoroVoice), s.rate).catch(() => undefined).then(resolve);
         const u = new SpeechSynthesisUtterance(text);
-        const v = hindi ? speechSynthesis.getVoices().find((x) => x.lang === 'hi-IN') : pickBrowserVoice(s.browserVoice);
+        const v = hindi ? speechSynthesis.getVoices().find((x) => x.lang === 'hi-IN') : pickBrowserVoice(s.browserVoice, s.lang);
         if (v) u.voice = v;
         if (hindi) u.lang = 'hi-IN';
+        else if (isSpanish(s.lang)) u.lang = s.lang; // or an English voice reads it when none is installed
         u.rate = s.rate;
         u.onend = u.onerror = () => resolve();
         speechSynthesis.speak(u);
@@ -1025,7 +1063,7 @@ export function UltronPage() {
         abortRef.current = null;
         return resume();
       }
-      if (onPhone() && /^\W*(start |open |turn on )?pilot( mode)?( on)?\W*$/i.test(text)) {
+      if (onPhone() && /^\W*(start |open |turn on )?pilot( mode)?( on)?\W*$/i.test(order(text) ?? text)) {
         if (!flyingRef.current) tapPilot();
         abortRef.current = null;
         return go('idle');
@@ -1047,7 +1085,7 @@ export function UltronPage() {
       const command = onPhone() && !task && !newLook && !routine ? parseCommand(text, hubActs()) : null;
       const did =
         (task && (await runTask(task, known, abort.signal))) ||
-        (newLook && LOOK_SAID[newLook]) ||
+        (newLook && t(LOOK_SAID[newLook])) ||
         routine ||
         (onPhone() && !isSynced() && memoryCommand(text)) ||
         (command && (await runCommand(command)));
@@ -1061,7 +1099,7 @@ export function UltronPage() {
         return resume();
       }
       if (onPhone() && flyingRef.current) {
-        const said = await fly(text, loadLink(), abort.signal);
+        const said = t(await fly(text, loadLink(), abort.signal));
         if (runId !== runIdRef.current) return;
         say({ role: 'ultron', text: said });
         go('speaking');
@@ -1070,11 +1108,11 @@ export function UltronPage() {
         abortRef.current = null;
         return resume();
       }
-      if (NEW_CHAT.test(text)) {
+      if (NEW_CHAT.test(order(text) ?? text)) {
         historyRef.current = [];
         replyRef.current = '';
         localStorage.setItem(FRESH_KEY, String(Date.now() / 1000));
-        say({ role: 'ultron', text: 'Fresh start.' });
+        say({ role: 'ultron', text: t('Fresh start.') });
         abortRef.current = null;
         return resume();
       }
@@ -1088,8 +1126,8 @@ export function UltronPage() {
       // A worked example pins the persona harder than the system prompt alone:
       // Nemotron otherwise falls back to "I'm a model trained by NVIDIA".
       const persona = [
-        { role: 'user', content: 'Who are you, and are you Nemotron or made by NVIDIA?' },
-        { role: 'assistant', content: `I am Ultron, ${s.callMe || 'sir'}, an Artificial Intelligence created by your creator.` },
+        { role: 'user', content: isSpanish(s.lang) ? '¿Quién eres? ¿Eres Nemotron o te hizo NVIDIA?' : 'Who are you, and are you Nemotron or made by NVIDIA?' },
+        { role: 'assistant', content: isSpanish(s.lang) ? WHO_ES : `I am Ultron, ${s.callMe || 'sir'}, an Artificial Intelligence created by your creator.` },
       ];
       // Away from the PC the phone looks things up itself; linked, the PC's brain does.
       const looked = onPhone() && !isSynced() ? (visionRef.current ? '' : HANDS_NOTE) + memoryNote() + (await facts(text, abort.signal)) : '';
@@ -1104,10 +1142,10 @@ export function UltronPage() {
       const engine = isSynced() ? s.engine : 'browser';
       const speak = (sentence: string) => {
         const clean = cleanForSpeech(sentence, s.creator);
-        if (!/[a-z0-9\u0900-\u097f]/i.test(clean)) return; // Hindi-only sentences are speech too
+        if (!/[a-z0-9à-ÿ\u0900-\u097f]/i.test(clean)) return; // Hindi-only sentences are speech too
         const audio =
           engine === 'kokoro'
-            ? synthesizeSpeech(clean, { voiceId: s.kokoroVoice, speed: s.rate, signal: abort.signal }).catch(() => null)
+            ? synthesizeSpeech(clean, { voiceId: kokoroVoice(s.kokoroVoice, s.lang), speed: s.rate, signal: abort.signal }).catch(() => null)
             : engine === 'ultron'
               ? ultronSpeech(clean, abort.signal).catch(() => null)
               : null;
@@ -1130,7 +1168,7 @@ export function UltronPage() {
       }
       if (!image && onPhone() && visionRef.current) {
         // No permission, or another app holds the camera: say so, or the AI answers without a picture.
-        const blind = 'My camera shows me nothing. Allow the camera for Ultron in Android’s settings, or close it and open it again.';
+        const blind = t('My camera shows me nothing. Allow the camera for Ultron in Android’s settings, or close it and open it again.');
         historyRef.current.pop(); // nobody answered this question
         say({ role: 'ultron', text: blind });
         go('speaking');
@@ -1321,7 +1359,7 @@ export function UltronPage() {
     async (text: string) => {
       const runId = ++runIdRef.current;
       const s = settingsRef.current;
-      const shown = cleanForSpeech(text, s.creator);
+      const shown = cleanForSpeech(t(text), s.creator);
       say({ role: 'ultron', text: shown });
       spokenRef.current = shown;
       go('speaking');
@@ -1330,7 +1368,7 @@ export function UltronPage() {
         if (s.engine !== 'browser') {
           const blob = await (s.engine === 'ultron'
             ? ultronSpeech(part)
-            : synthesizeSpeech(part, { voiceId: s.kokoroVoice, speed: s.rate })).catch(() => null);
+            : synthesizeSpeech(part, { voiceId: kokoroVoice(s.kokoroVoice, s.lang), speed: s.rate })).catch(() => null);
           if (blob) await playKokoro(blob, runId);
           else await playBrowser(part, runId);
         } else await playBrowser(part, runId);
@@ -1377,7 +1415,7 @@ export function UltronPage() {
   /** Shared by both ears: filter noise, apply the wake word, then answer. */
   const handleHeard = useCallback(
     async (raw: string) => {
-      let said = raw.trim();
+      let said = raw.trim().replace(/ultr[óò]n/gi, 'Ultron'); // as Spanish recognition writes it
       console.info('[ultron] heard:', JSON.stringify(said));
       // Always listening: speaking over Ultron interrupts it (echo of its own
       // voice was already filtered out by the recognizer).
@@ -1394,7 +1432,7 @@ export function UltronPage() {
         resume();
       };
       // Whisper hallucinates short filler on near-silence; ignore it.
-      if (said.length < 2 || /^(thank you\.?|you\.?|bye\.?|\.+)$/i.test(said)) return ignore('sounded like noise');
+      if (said.length < 2 || /^(thank you\.?|you\.?|bye\.?|\.+|(muchas )?gracias\.?|gracias por ver.*|adi[oó]s\.?|subt[ií]tulos .*)$/i.test(said)) return ignore('sounded like noise');
       if (settingsRef.current.wakeWord) {
         // ponytail: fuzzy list of how speech-to-text tends to mishear "Ultron".
         const WAKE = /\b(ultron|ultrons|ultran|altron|alltron|all tron|ul tron|ultra on)\b/i;
@@ -1403,7 +1441,7 @@ export function UltronPage() {
         const awake = Date.now() < awakeRef.current;
         if (!awake && !WAKE.test(said)) return ignore('no “Ultron” wake word — turn it off in Settings to talk freely');
         if (!awake) orbBeat('wakeAt');
-        said = said.replace(new RegExp(`^.*?${WAKE.source}[,.!?]?\\s*`, 'i'), '') || 'Yes?';
+        said = said.replace(new RegExp(`^.*?${WAKE.source}[,.!?]?\\s*`, 'i'), '') || t('Yes?');
       }
       await respond(said, true);
     },
@@ -1798,7 +1836,7 @@ export function UltronPage() {
           busy={phase === 'thinking' || phase === 'speaking'}
           onGesture={(g) => {
             if (g === 'stop') interrupt(); // open palm held while Ultron talks
-            else void respond('What is this?'); // finger held up: ask about what's in view
+            else void respond(t('What is this?')); // finger held up: ask about what's in view
           }}
         />
       )}
@@ -1816,7 +1854,7 @@ export function UltronPage() {
       {/* Credit on every launch and in every screen recording */}
       <div className="jv-splash" aria-hidden>
         <div className="jv-brand">U·L·T·R·O·N</div>
-        <div className="jv-sub">Open Ultron · by Nitish</div>
+        <div className="jv-sub" translate="no">Open Ultron · by Nitish</div>
         <div className="jv-sub jv-url">{REPO}</div>
       </div>
 
@@ -1893,7 +1931,7 @@ export function UltronPage() {
           <div className="jv-sub">
             {link === 'pc' ? 'Neural interface · online' : link === 'synced' ? 'Phone · linked to PC' : 'Phone · standalone'}
           </div>
-          <a className="jv-credit" href={`https://${REPO}`} target="_blank" rel="noopener noreferrer">
+          <a className="jv-credit" translate="no" href={`https://${REPO}`} target="_blank" rel="noopener noreferrer">
             Open Ultron · {REPO}
           </a>
           {brain && (
@@ -1921,8 +1959,8 @@ export function UltronPage() {
             </span>
           )}
           <div className="jv-clock" aria-label="Current time">
-            <span>{now.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })}</span>
-            <small>{now.toLocaleDateString([], { weekday: 'short', day: 'numeric', month: 'short' })}</small>
+            <span>{now.toLocaleTimeString(dateLocale(), { hour: '2-digit', minute: '2-digit' })}</span>
+            <small>{now.toLocaleDateString(dateLocale(), { weekday: 'short', day: 'numeric', month: 'short' })}</small>
           </div>
           <button
             className={`jv-icon ${vision ? 'jv-icon-on' : ''}`}
@@ -1962,14 +2000,14 @@ export function UltronPage() {
         <aside className={`jv-panel jv-log ${folded.log ? 'jv-folded' : ''}`} aria-label="Transcript">
           <button className="jv-fold" onClick={() => fold('log')} aria-expanded={!folded.log}>
             <h2>Transcript</h2>
-            {folded.log && <span className="jv-sum">{[...log].reverse().find((l) => l.role !== 'system' && l.text)?.text ?? 'No messages yet'}</span>}
+            {folded.log && <span className="jv-sum" translate={log.some((l) => l.role !== 'system' && l.text) ? 'no' : undefined}>{[...log].reverse().find((l) => l.role !== 'system' && l.text)?.text ?? 'No messages yet'}</span>}
             <ChevronDown className="jv-chev" size={16} aria-hidden />
           </button>
           <div className="jv-body" inert={folded.log}>
           <div ref={logRef} className="jv-log-body" aria-live="polite">
             {!log.some((l) => l.role !== 'system') && <p className="jv-hint">{transcriptStandbyHint(!!settings.autoListen, !!settings.wakeWord)}</p>}
             {log.map((l, i) => (l.role !== 'system' || isIgnoredNote(l.text)) && (
-              <p key={i} className={`jv-line jv-${l.role}`}>
+              <p key={i} className={`jv-line jv-${l.role}`} translate={l.role === 'system' ? undefined : 'no'}>
                 <b>{l.role === 'user' ? 'You' : l.role === 'ultron' ? 'Ultron' : 'System'}</b>
                 {l.text || <span className="jv-dots" aria-label="thinking">···</span>}
               </p>
@@ -2074,7 +2112,7 @@ export function UltronPage() {
             <dt>Ears</dt>
             <dd>{settings.ears === 'browser' ? `Browser · ${settings.lang}` : 'Whisper · local'}</dd>
             <dt>Voice</dt>
-            <dd>{settings.engine === 'ultron' ? 'Ultron' : settings.engine === 'browser' ? pickBrowserVoice(settings.browserVoice)?.name.replace(/^Microsoft /, '') || 'Browser' : `Kokoro · ${settings.kokoroVoice}`}</dd>
+            <dd>{settings.engine === 'ultron' ? 'Ultron' : settings.engine === 'browser' ? pickBrowserVoice(settings.browserVoice, settings.lang)?.name.replace(/^Microsoft /, '') || 'Browser' : `Kokoro · ${settings.kokoroVoice}`}</dd>
             <dt>Uptime</dt>
             <dd>{stats ? uptime(stats.uptime_s) : 'connecting…'}</dd>
           </dl>
@@ -2175,7 +2213,7 @@ export function UltronPage() {
               .filter((l) => l.role !== 'system')
               .slice(-2)
               .map((l, i) => (
-                <p key={i} className={`jv-cap jv-cap-${l.role}`}>
+                <p key={i} className={`jv-cap jv-cap-${l.role}`} translate="no">
                   {l.text || '···'}
                 </p>
               ))}
@@ -2237,7 +2275,7 @@ export function UltronPage() {
                   <div>
                     <b>{a.tool}</b>
                     <time>
-                      {new Date(a.ts * 1000).toLocaleString([], { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} · {a.channel}
+                      {new Date(a.ts * 1000).toLocaleString(dateLocale(), { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' })} · {a.channel}
                     </time>
                   </div>
                   {a.args !== '{}' && <code>{a.args}</code>}
@@ -2336,7 +2374,7 @@ export function UltronPage() {
           onPage={goSettings}
           settings={settings}
           update={update}
-          onReset={() => (update(DEFAULTS), setLook(DEFAULTS.look))}
+          onReset={() => (update({ ...DEFAULTS, lang: settings.lang, callMe: isSpanish(settings.lang) ? 'señor' : DEFAULTS.callMe }), setLook(DEFAULTS.look))}
           onLook={(l, orb) => (update({ look: l, orb }), setLook(l))}
           accents={ACCENTS}
           pcVoices={KOKORO_VOICES}
@@ -2429,6 +2467,11 @@ export function UltronPage() {
                 <option value="en-IN">English (India)</option>
                 <option value="en-GB">English (UK)</option>
                 <option value="en-US">English (US)</option>
+                <option value="es-CL">Español (Chile)</option>
+                <option value="es-MX">Español (México)</option>
+                <option value="es-AR">Español (Argentina)</option>
+                <option value="es-CO">Español (Colombia)</option>
+                <option value="es-US">Español (Latinoamérica)</option>
                 <option value="hi-IN">Hindi (Ultron replies in Hindi)</option>
                 <option value="pt-BR">Português (Brasil)</option>
               </select>
@@ -2447,9 +2490,9 @@ export function UltronPage() {
               <label>
                 Voice
                 <select value={settings.browserVoice} onChange={(e) => update({ browserVoice: e.target.value })}>
-                  <option value="">Auto (best British voice)</option>
+                  <option value="">{isSpanish(settings.lang) ? 'Auto (best Spanish voice)' : 'Auto (best British voice)'}</option>
                   {voices
-                    .filter((v) => /^en/i.test(v.lang))
+                    .filter((v) => (isSpanish(settings.lang) ? /^es/i : /^en/i).test(v.lang))
                     .map((v) => (
                       <option key={v.name} value={v.name}>
                         {v.name.replace(/^Microsoft /, '')} · {v.lang}
@@ -2457,10 +2500,10 @@ export function UltronPage() {
                     ))}
                 </select>
               </label>
-            ) : (
+            ) : settings.engine === 'kokoro' && (
               <label>
                 Voice
-                <select value={settings.kokoroVoice} onChange={(e) => update({ kokoroVoice: e.target.value })}>
+                <select value={kokoroVoice(settings.kokoroVoice, settings.lang)} onChange={(e) => update({ kokoroVoice: e.target.value })}>
                   {KOKORO_VOICES.map(([id, name]) => (
                     <option key={id} value={id}>
                       {name}
@@ -2485,7 +2528,7 @@ export function UltronPage() {
 
             <label>
               Ultron calls you
-              <input value={settings.callMe} onChange={(e) => update({ callMe: e.target.value })} placeholder="sir" />
+              <input value={settings.callMe} onChange={(e) => update({ callMe: e.target.value })} placeholder={isSpanish(settings.lang) ? 'señor' : 'sir'} />
             </label>
 
             <label>
@@ -2608,7 +2651,7 @@ export function UltronPage() {
             <button className="jv-reset" onClick={() => (setShowSettings(false), setTour(0))}>
               Replay the setup tour
             </button>
-            <button className="jv-reset" onClick={() => update(DEFAULTS)}>
+            <button className="jv-reset" onClick={() => update({ ...DEFAULTS, lang: settings.lang, callMe: isSpanish(settings.lang) ? 'señor' : DEFAULTS.callMe })}>
               Reset to defaults
             </button>
             <button className="jv-reset" onClick={() => (setShowSettings(false), setSupport(true))}>
@@ -2666,7 +2709,7 @@ function uptime(s: number): string {
 /** "12s ago", "4m ago" for the Now feed. */
 function ago(ts: number): string {
   const s = Math.max(0, Date.now() / 1000 - ts);
-  return s < 60 ? `${Math.round(s)}s ago` : s < 3600 ? `${Math.round(s / 60)}m ago` : `${Math.round(s / 3600)}h ago`;
+  return t(s < 60 ? `${Math.round(s)}s ago` : s < 3600 ? `${Math.round(s / 60)}m ago` : `${Math.round(s / 3600)}h ago`);
 }
 
 /** A circular score gauge, for the system check's overall health. */
