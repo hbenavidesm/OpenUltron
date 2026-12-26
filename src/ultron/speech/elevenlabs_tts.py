@@ -105,6 +105,7 @@ def _elevenlabs_synthesize(
     model: str = "eleven_multilingual_v2",
     output_format: str = "mp3",
     speed: float = 1.0,
+    timeout: float = 120.0,
 ) -> bytes:
     """Call the ElevenLabs TTS API and return raw audio bytes."""
     return _request(
@@ -123,7 +124,7 @@ def _elevenlabs_synthesize(
                 else {}
             ),
         },
-        timeout=120.0,
+        timeout=timeout,
     )
 
 

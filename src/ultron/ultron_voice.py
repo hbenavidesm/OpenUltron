@@ -2,6 +2,8 @@
 
 Used by the desktop app, the HUD (/v1/ultron/speak) and Telegram voice notes.
 ponytail: plain numpy/scipy filters (comb + doubling + ring mod), no DSP library.
+With ELEVENLABS_API_KEY and ELEVENLABS_VOICE_ID (`python -m ultron.voices` saves both) he
+speaks with that voice first; Edge stays as the one he falls back to.
 Tune with ULTRON_VOICE / ULTRON_PITCH / ULTRON_FX (0 = clean, 1 = default, 2 = heavy).
 """
 
@@ -9,13 +11,18 @@ from __future__ import annotations
 
 import asyncio
 import io
+import logging
 import os
 import re
 import threading
+import time
+from functools import lru_cache
 
 import numpy as np
 
 from ultron import languages
+
+log = logging.getLogger("ultron.voice")
 
 # The pack of the language Ultron speaks (ULTRON_LANGUAGE) names its voice.
 VOICE = (
@@ -82,11 +89,58 @@ def warm() -> None:
     threading.Thread(target=load, name="ultron-voice-warm", daemon=True).start()
 
 
+# After a failure (no internet, no credits left) the next sentences go straight to Edge:
+# waiting for the same error before each one would make every reply late.
+PAUSE_SECONDS = 60
+_designed_off_until = 0.0
+
+
+@lru_cache(maxsize=64)  # "Yes, sir?" and the like are paid for once
+def _designed_pcm(text: str, voice_id: str, model: str) -> bytes:
+    from ultron.speech.elevenlabs_tts import _elevenlabs_synthesize
+
+    pcm = _elevenlabs_synthesize(
+        os.environ.get("ELEVENLABS_API_KEY", ""),
+        text,
+        voice_id,
+        model,
+        output_format="pcm",
+        timeout=12.0,
+    )
+    if len(pcm) < 2:
+        raise RuntimeError("ElevenLabs sent no audio")
+    return pcm
+
+
+def _designed(text: str) -> tuple[np.ndarray, int] | None:
+    """*text* in the owner's ElevenLabs voice; None when there is none or it fails.
+
+    The voice was designed as a robot already: ULTRON_FX adds its effect only when set."""
+    global _designed_off_until
+    voice_id = os.environ.get("ELEVENLABS_VOICE_ID", "").strip()
+    if not voice_id or not os.environ.get("ELEVENLABS_API_KEY", "").strip():
+        return None
+    if time.monotonic() < _designed_off_until:
+        return None
+    if not re.fullmatch(r"[A-Za-z0-9]{8,64}", voice_id):  # it goes into the address
+        log.warning("ELEVENLABS_VOICE_ID isn't a voice ID; using the standard voice")
+        return None
+    model = os.environ.get("ELEVENLABS_MODEL", "").strip() or "eleven_flash_v2_5"
+    try:
+        pcm = _designed_pcm(text, voice_id, model)
+    except Exception as exc:  # the backend keeps key and text out of its errors
+        log.warning("ElevenLabs voice failed (%s); using the standard voice", exc)
+        _designed_off_until = time.monotonic() + PAUSE_SECONDS
+        return None
+    audio = np.frombuffer(pcm[: len(pcm) // 2 * 2], dtype="<i2") / 32768.0
+    return fx(audio, 24000, float(os.environ.get("ULTRON_FX") or 0)), 24000
+
+
 def synth(text: str, voice: str | None = None) -> tuple[np.ndarray, int]:
-    """Text -> (mono float32 audio with the Ultron effect, sample rate). Needs internet (Edge TTS).
+    """Text -> (mono float32 audio with the Ultron effect, sample rate). Needs internet.
 
     ULTRON_DISABLE_CLOUD_VOICE=1 raises instead of sending the reply's text to
-    Microsoft; callers then use their offline voice, as when there is no internet."""
+    ElevenLabs or Microsoft; callers then use their offline voice, as when there is no internet."""
     if os.environ.get("ULTRON_DISABLE_CLOUD_VOICE", "").strip().lower() in (
         "1",
         "true",
@@ -94,6 +148,8 @@ def synth(text: str, voice: str | None = None) -> tuple[np.ndarray, int]:
         "on",
     ):
         raise RuntimeError("cloud voice is switched off (ULTRON_DISABLE_CLOUD_VOICE)")
+    if voice is None and not is_hindi(text) and (made := _designed(text)):
+        return made
     import edge_tts
     import soundfile as sf
 
