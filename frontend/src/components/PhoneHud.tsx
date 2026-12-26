@@ -3,7 +3,6 @@ import { onBackButtonPress } from '@tauri-apps/api/app';
 import '@fontsource-variable/geist';
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { ArrowUp, Camera, Crosshair, GraduationCap, MessageSquareText, Mic, Orbit, PersonStanding, Play, Settings2, Square, Trash2, X } from 'lucide-react';
-import { openKeyPage } from '../lib/brain';
 import { allowPilot } from '../lib/pilot';
 import { lessons, unlearn, type Lesson } from '../lib/teach';
 
@@ -73,7 +72,7 @@ export function PhoneHud(p: {
   pilot: boolean;
   pilotCard: 'old' | 'off' | 'ready' | null; // the pop-up at every switch-on
   onPilot: () => void;
-  onPilotCard: (next: 'close' | 'start' | 'coffee') => void;
+  onPilotCard: (next: 'close' | 'start') => void;
   draft: string;
   orb: ReactNode;
   activity: ReactNode;
@@ -211,14 +210,9 @@ export function PhoneHud(p: {
         <div className="ph-scrim" onClick={() => p.onPilotCard('close')}>
           <section className="ph-sheet ph-pilot" role="dialog" aria-label="Pilot" onClick={(e) => e.stopPropagation()}>
             <header>
-              <h2>Pilot is a premium feature. You get it free.</h2>
+              <h2>Pilot</h2>
               <button className="ph-ico" onClick={() => p.onPilotCard('close')} aria-label="Close"><X size={22} /></button>
             </header>
-            <p>One person builds this. If it helps you, please give something back: a star costs nothing, a chai is ₹50, a coffee ₹200.</p>
-            <div className="ph-give">
-              <button onClick={() => void openKeyPage('star')}>⭐ Give a star</button>
-              <button onClick={() => p.onPilotCard('coffee')}>☕ Chai or coffee</button>
-            </div>
             {p.pilotCard === 'old' ? (
               <p>Pilot needs Android 11 or newer.</p>
             ) : p.pilotCard === 'off' ? (

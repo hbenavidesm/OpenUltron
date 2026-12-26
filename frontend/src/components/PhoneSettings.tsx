@@ -27,7 +27,7 @@ const TITLES: Record<SettingsPage, string> = {
   voice: 'Voice and language',
   talk: 'Conversation',
   look: 'Look and theme',
-  support: 'Support Ultron',
+  support: 'Supporter key',
   about: 'About and help',
   help: 'What you can say',
   notes: 'What’s new',
@@ -81,7 +81,6 @@ type Props = {
   onAdhd: (on: boolean) => void;
   supporter: License | null;
   onKey: (key: string) => Promise<boolean>;
-  onSupport: () => void;
   updates: UpdateState;
 };
 
@@ -121,7 +120,7 @@ export function PhoneSettings(p: Props) {
               <Row icon={Palette} name="Look and theme" now={`${LOOKS.find(([l]) => l === lookOf(s))?.[1]}, ${p.accents[s.accent].label}`} onClick={() => go('look')} />
             </Card>
             <Card>
-              <Row icon={Heart} name="Support Ultron" now={p.supporter ? `Thank you, ${p.supporter.who}` : 'Ultron is free. Help keep it going'} onClick={() => go('support')} />
+              <Row icon={Heart} name="Supporter key" now={p.supporter ? `Thank you, ${p.supporter.who}` : 'New features before everyone else'} onClick={() => go('support')} />
               <Row icon={CircleHelp} name="About and help" now={found ? `Version ${found} is ready for you` : `Version ${version}`} dot={!!found} onClick={() => go('about')} />
             </Card>
           </>
@@ -245,7 +244,7 @@ export function PhoneSettings(p: Props) {
           </>
         )}
 
-        {page === 'support' && <Support supporter={p.supporter} onKey={p.onKey} onSupport={p.onSupport} />}
+        {page === 'support' && <Support supporter={p.supporter} onKey={p.onKey} />}
 
         {page === 'about' && (
           <>
@@ -363,13 +362,11 @@ function Reset({ onReset }: { onReset: () => void }) {
   );
 }
 
-function Support({ supporter, onKey, onSupport }: { supporter: Props['supporter']; onKey: Props['onKey']; onSupport: () => void }) {
+function Support({ supporter, onKey }: { supporter: Props['supporter']; onKey: Props['onKey'] }) {
   const [key, setKey] = useState('');
   const [bad, setBad] = useState(false);
   return (
     <>
-      <p className="jv-hint">Ultron is free and open source. A small tip pays for the time that goes into it.</p>
-      <button className="jv-reset jv-go" onClick={onSupport}>Support Ultron</button>
       {supporter ? (
         <p className="jv-hint">Thank you, {supporter.who}. New features reach you first{supporter.exp < '2090' ? `, until ${supporter.exp}` : ''}.</p>
       ) : (
