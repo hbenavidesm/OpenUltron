@@ -216,3 +216,57 @@ def test_a_tray_failure_is_still_an_error_off_macos(monkeypatch):
 def test_label_font_is_a_macos_font(mac):
     family, size, weight = ultron_desktop.widget_label_font(96)
     assert family == "Helvetica Neue" and size < 0 and weight == "bold"
+
+
+@pytest.fixture
+def mac_app(mac, monkeypatch, tmp_path):
+    app = tmp_path / "Ultron.app"
+    app.mkdir()
+    monkeypatch.setenv("ULTRON_MAC_APP", str(app))
+    return str(app)
+
+
+def test_the_app_shows_its_own_window_instead_of_a_browser(mac_app, monkeypatch):
+    ran = []
+    monkeypatch.setattr(
+        ultron_desktop.subprocess, "Popen", lambda a, **_: ran.append(a)
+    )
+    ultron_desktop.open_hud()
+    assert ran == [["/usr/bin/open", "-a", mac_app]]
+
+
+def test_login_item_opens_the_app(mac_app, monkeypatch, tmp_path):
+    agent = tmp_path / "LaunchAgents" / "io.openultron.desktop.plist"
+    monkeypatch.setattr(ultron_desktop, "LAUNCH_AGENT", agent)
+    ultron_desktop.set_autostart(True)
+    entry = plistlib.loads(agent.read_bytes())
+    assert entry["ProgramArguments"] == ["/usr/bin/open", "-a", mac_app]
+
+
+def test_a_missing_app_is_ignored(mac, monkeypatch, tmp_path):
+    monkeypatch.setenv("ULTRON_MAC_APP", str(tmp_path / "Gone.app"))
+    assert ultron_desktop._mac_app() == ""
+
+
+def test_quitting_the_app_stops_the_services(monkeypatch):
+    done = []
+    monkeypatch.setattr(
+        ultron_desktop, "stop_services", lambda: done.append("services")
+    )
+    monkeypatch.setattr(ultron_desktop.logging, "shutdown", lambda: None)
+    monkeypatch.setattr(ultron_desktop.os, "_exit", lambda code: done.append(code))
+    app = object.__new__(ultron_desktop.UltronApp)
+    app.mouth = types.SimpleNamespace(stop=lambda: done.append("voice"))
+    app._terminated(15, None)
+    assert done == ["voice", "services", 0]
+
+
+def test_a_second_copy_tells_the_app_ultron_is_already_running(
+    mac_app, monkeypatch, tmp_path
+):
+    monkeypatch.setattr(ultron_desktop, "HOME_DIR", tmp_path)
+    monkeypatch.setattr(ultron_desktop, "already_running", lambda: True)
+    monkeypatch.setattr(sys, "argv", ["ultron_desktop", "--child"])
+    with pytest.raises(SystemExit) as stopped:
+        ultron_desktop.main()
+    assert stopped.value.code == 75

@@ -28,6 +28,7 @@ import os
 import queue
 import re
 import shutil
+import signal
 import socket
 import subprocess
 import sys
@@ -434,6 +435,12 @@ def stop_services() -> None:
             pass
 
 
+def _mac_app() -> str:
+    """The Ultron.app that started this process (ultron.mac_app), or ''."""
+    app = os.environ.get("ULTRON_MAC_APP", "")
+    return app if IS_MAC and app.endswith(".app") and Path(app).is_dir() else ""
+
+
 def set_autostart(on: bool) -> None:
     if IS_MAC:
         if on:
@@ -444,11 +451,10 @@ def set_autostart(on: bool) -> None:
                 plistlib.dumps(
                     {
                         "Label": LAUNCH_AGENT.stem,
-                        "ProgramArguments": [
-                            sys.executable,
-                            "-m",
-                            "ultron.ultron_desktop",
-                        ],
+                        # The app, when there is one: it holds the microphone permission.
+                        "ProgramArguments": ["/usr/bin/open", "-a", app]
+                        if (app := _mac_app())
+                        else [sys.executable, "-m", "ultron.ultron_desktop"],
                         "RunAtLoad": True,
                         "ProcessType": "Interactive",
                         "WorkingDirectory": str(ROOT),
@@ -1143,6 +1149,9 @@ def _release_hud_launch_guard(handle: int) -> None:
 def open_hud() -> None:
     """Open the HUD in its own app window (no tabs, no address bar) once the web server
     is up, or bring the one already open to the front."""
+    if app := _mac_app():  # it has its own window
+        subprocess.Popen(["/usr/bin/open", "-a", app])
+        return
     if _focus_hud():
         return
     # shortcut: Linux can't raise the open HUD (Wayland forbids it), so it just stays put.
@@ -1788,6 +1797,13 @@ class UltronApp:
         if icon is not None:
             icon.stop()
 
+    def _terminated(self, *_) -> None:
+        """Quit in Ultron.app: stop what this process started, then go."""
+        self.mouth.stop()
+        stop_services()
+        logging.shutdown()
+        os._exit(0)
+
     def notify(self, text: str) -> None:
         """A notification from the tray icon (best effort). macOS: Notification
         Centre, because the menu bar icon there cannot show one."""
@@ -1828,6 +1844,8 @@ class UltronApp:
     def run(self) -> None:
         import pystray
 
+        if _mac_app():
+            signal.signal(signal.SIGTERM, self._terminated)
         # Linux: open Tk before the tray starts. Tk holds the GIL while it connects to X,
         # and pystray grabs the whole X server for a moment: together they deadlock.
         widget = None if IS_WIN else Widget(self)
@@ -1910,6 +1928,8 @@ def main() -> None:
         return
     # One copy only (a second one would answer every question twice).
     if already_running():
+        if _mac_app():
+            sys.exit(75)  # tells Ultron.app to show the running one, not to quit
         if "--open" in sys.argv:  # already running: the shortcut just opens the window
             open_hud()
             time.sleep(3)

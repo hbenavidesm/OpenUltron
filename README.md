@@ -385,6 +385,8 @@ uv sync --extra desktop --extra voice --extra ultron-desktop --extra browser
 
 Start it from Terminal the first time and allow the **Microphone** when macOS asks: the permission belongs to the app that started Python. You get the floating orb, a menu bar icon, the "Ultron" wake word and local speech-to-text. "Private voice" speaks with the Mac's own `say` voice, reminders show in Notification Centre, and "Start at login" adds a login item in `~/Library/LaunchAgents`. The HUD opens as its own window in Edge, Chrome, Brave or Chromium, or in your default browser if none is installed. If the menu bar icon cannot be shown, Ultron still runs: right-click (or Control-click) the orb to quit. Pilot and floating the HUD are Windows-only for now. If a login start hears nothing, macOS has not given that copy of Python the microphone: start it from Terminal instead.
 
+**macOS as an app:** `.venv/bin/python -m ultron.mac_app` builds `Ultron.app` in Applications, with its own window instead of a browser. It needs Apple's command line tools (`xcode-select --install`) and macOS 12 or newer, and it runs Ultron from this folder: build it again if you move the folder.
+
 **Any OS (server + HUD in the browser):**
 
 ```bash
