@@ -300,3 +300,18 @@ def test_faster_whisper_does_not_retry_on_cpu_when_already_on_cpu():
             backend.transcribe(b"fake audio bytes")
 
     assert mock_model.transcribe.call_count == 1
+
+
+def test_noise_is_not_turned_into_words():
+    """Only speech is transcribed, and Whisper's loops ("5,5,5,5") are dropped."""
+    mock_info = MagicMock(language="es", language_probability=0.9, duration=1.0)
+    words = MagicMock(text=" Que hora es", start=0.0, end=1.0, compression_ratio=1.1)
+    loop = MagicMock(text=" 5,5,5,5,5,5", start=1.0, end=2.0, compression_ratio=9.0)
+    mock_model = MagicMock()
+    mock_model.transcribe.return_value = ([words, loop], mock_info)
+    with patch("ultron.speech.faster_whisper.WhisperModel", return_value=mock_model):
+        from ultron.speech.faster_whisper import FasterWhisperBackend
+
+        result = FasterWhisperBackend(model_size="base", device="cpu").transcribe(b"x")
+    assert result.text == "Que hora es"
+    assert mock_model.transcribe.call_args.kwargs["vad_filter"] is True

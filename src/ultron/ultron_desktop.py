@@ -95,7 +95,7 @@ _STOP = re.compile(
     re.I,
 )
 # ponytail: speech-to-text spellings of "Ultron"; add more here if it misses you.
-_ULTRON = r"(ultron|ultrons|iron ?tron|iron throne|ultran|ultrin|altron|alltron|all tron|ul tron|ultra on|ultraon|old ron|ultrón)"
+_ULTRON = r"(ultron|ultrons|iron ?tron|iron throne|ultran|ultrin|altron|oltron|alltron|all tron|ul tron|ultra on|ultraon|old ron|ultrón)"
 _WAKE_PREFIX = re.compile(
     r"^\W*(hey|hi|he|okay|ok|oye|hola)?\W*" + _ULTRON + r"\b\W*", re.I
 )

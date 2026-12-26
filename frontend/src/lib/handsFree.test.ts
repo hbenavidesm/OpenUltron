@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 
-import { shouldAutoStartMic, transcriptStandbyHint } from './handsFree';
+import { shouldAutoStartMic, transcriptStandbyHint, WAKE } from './handsFree';
 
 describe('shouldAutoStartMic', () => {
   const ready = {
@@ -54,4 +54,9 @@ describe('transcriptStandbyHint', () => {
     expect(hint).toContain('Hands-free is on');
     expect(hint).toContain('Ultron');
   });
+});
+
+describe('WAKE', () => {
+  it.each(['Ultron, ¿qué hora es?', '¿Oltron? ¿Me escuchas?', 'altron'])('hears "%s"', (said) => expect(WAKE.test(said)).toBe(true));
+  it.each(['Hallo, ne?', 'Now watch. Watch.', 'el ultra'])('not "%s"', (said) => expect(WAKE.test(said)).toBe(false));
 });

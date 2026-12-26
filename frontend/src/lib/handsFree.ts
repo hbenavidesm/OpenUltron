@@ -1,3 +1,6 @@
+/** How speech-to-text tends to write "Ultron" ("oltron": Spanish Whisper). */
+export const WAKE = /\b(ultron|ultrons|ultran|altron|oltron|alltron|all tron|ul tron|ultra on)\b/i;
+
 export type AutoStartMicInput = {
   autoListen: boolean;
   tourOpen: boolean;

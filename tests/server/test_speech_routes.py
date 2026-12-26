@@ -395,3 +395,27 @@ def test_voice_id_not_reused_across_backends(mock_tts_backend):
 
     # Backend is mock_tts, not the configured kokoro, so bm_george must not leak.
     assert mock_tts_backend.synthesize.call_args.kwargs["voice_id"] != "bm_george"
+
+
+@pytest.mark.parametrize(
+    ("chosen", "stt", "sent", "heard_as"),
+    [
+        ("es", "", None, "es"),
+        ("es", "pt", None, "pt"),
+        ("es", "", "fr", "fr"),
+        ("", "", None, None),
+    ],
+)
+def test_transcribe_listens_in_the_chosen_language(
+    client, mock_speech_backend, monkeypatch, chosen, stt, sent, heard_as
+):
+    monkeypatch.setenv("ULTRON_LANGUAGE", chosen)
+    monkeypatch.setenv("ULTRON_REPLY_LANGUAGE", "")
+    monkeypatch.setenv("ULTRON_STT_LANGUAGE", stt)
+    response = client.post(
+        "/v1/speech/transcribe",
+        files={"file": ("test.wav", b"fake audio data", "audio/wav")},
+        data={"language": sent} if sent else {},
+    )
+    assert response.status_code == 200
+    assert mock_speech_backend.transcribe.call_args.kwargs["language"] == heard_as

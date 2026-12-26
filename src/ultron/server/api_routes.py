@@ -7,6 +7,7 @@ import inspect
 import io
 import json
 import logging
+import os
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
@@ -1047,9 +1048,15 @@ async def transcribe_speech(request: Request):
             )
         chunks.append(chunk)
     audio_bytes = b"".join(chunks)
-    language = form.get("language")
+    from ultron import languages, voice_id
 
-    from ultron import voice_id
+    # Left to guess, Whisper hears background noise as Greek or Chinese. In English
+    # it still guesses, for people who never chose a language.
+    language = (
+        form.get("language")
+        or os.environ.get("ULTRON_STT_LANGUAGE", "").strip().lower()
+        or (languages.current() if languages.current() != "en" else "")
+    )
 
     if voice_id.active():  # learned the owner's voice: ignore anyone else
         from faster_whisper.audio import decode_audio

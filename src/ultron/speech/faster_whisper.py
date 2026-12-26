@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 import os
 import tempfile
-from typing import List, Optional
+from typing import Any, List, Optional
 
 from ultron.core.registry import SpeechRegistry
 from ultron.speech._stubs import Segment, SpeechBackend, TranscriptionResult
@@ -36,6 +36,12 @@ def _is_cuda_error(exc: BaseException) -> bool:
     """Whether *exc* is about the CUDA runtime rather than the audio."""
     message = str(exc).lower()
     return any(marker in message for marker in _CUDA_ERROR_MARKERS)
+
+
+def _is_repetition(segment: Any) -> bool:
+    """Is this Whisper looping on noise, rather than words?"""
+    ratio = getattr(segment, "compression_ratio", None)
+    return isinstance(ratio, (int, float)) and ratio > 2.4
 
 
 @SpeechRegistry.register("faster-whisper")
@@ -158,7 +164,7 @@ class FasterWhisperBackend(SpeechBackend):
                 with tmp:
                     tmp.write(audio)
 
-                kwargs = {}
+                kwargs = {"vad_filter": True}  # only the parts where someone speaks
                 if language:
                     kwargs["language"] = language
                 if hotwords := os.environ.get("ULTRON_STT_HOTWORDS", "").strip():
@@ -196,6 +202,10 @@ class FasterWhisperBackend(SpeechBackend):
         except Exception as exc:
             self._last_error = str(exc)
             raise
+
+        # Whisper turns noise into one thing over and over ("5,5,5,5,5"). Text that
+        # compresses this well is never speech (2.4 is Whisper's own limit).
+        segments_list = [seg for seg in segments_list if not _is_repetition(seg)]
 
         # Build result
         text = "".join(seg.text for seg in segments_list).strip()
